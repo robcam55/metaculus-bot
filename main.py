@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import asyncio
 import json
 import logging
@@ -27,6 +28,9 @@ import alerts
 
 # Numeric and multiple-choice answers that would otherwise sink a whole question.
 import forecast_guards
+import forecast_validation as fv
+import research_strategy as rs
+import submission_log
 
 # Whether research on Rob's key reaches its reports, across runs.
 import research_watch
@@ -500,7 +504,7 @@ def question_key(question: MetaculusQuestion) -> str:
 async def parse(*args, **kwargs):
     """forecasting-tools' structure_output, unchanged, with its model calls counted as
     parsing in the run page's spend breakdown."""
-    with spend.tagged(part="parsing"):
+    with spend.tagged(part="parsing"), fv.completed_reply("parser"):
         return await structure_output(*args, **kwargs)
 
 
@@ -589,6 +593,28 @@ def anthropic_research_tools() -> list[dict]:
     return [search] + ([fetch] if _env_flag("RESEARCH_WEB_FETCH", True) else [])
 
 
+_TARGETED_WEB = ContextVar("targeted_web", default=False)
+
+
+def research_strategy() -> str:
+    strategy = os.getenv("RESEARCH_STRATEGY", "").strip().lower() or "control"
+    if strategy not in ("control", "targeted", "split"):
+        raise ValueError("RESEARCH_STRATEGY must be control, targeted or split")
+    return strategy
+
+
+def assigned_strategy(question: MetaculusQuestion) -> str:
+    """Stable across retries, models, passes and research reports for this question."""
+    strategy = research_strategy()
+    if isinstance(question, ConditionalQuestion) or getattr(question, "conditional_type", None) is not None:
+        return "control"
+    if strategy != "split":
+        return strategy
+    key = question.id_of_question or question_key(question)
+    bucket = hashlib.sha256(f"targeted-v1:{key}".encode()).digest()[0]
+    return "targeted" if bucket < 128 else "control"
+
+
 def tool_rules(tools: list[dict]) -> str | None:
     """The system note for research with these tools, its numbers their own max_uses, or
     None: filtered sends the old request, and RESEARCH_TOOL_NOTE=false turns it off."""
@@ -599,14 +625,15 @@ def tool_rules(tools: list[dict]) -> str | None:
     if not searches:
         return None
     allowance = f"{searches} web {'search' if searches == 1 else 'searches'}"
+    note = rs.TOOL_NOTE if _TARGETED_WEB.get() else TOOL_NOTE
     if not fetches:
-        return TOOL_NOTE.format(
+        return note.format(
             allowance=f"You have {allowance} for this question, and no more.",
             first="spend one search finding its latest reading first.",
             counted="search",
         )
     pages = f"{fetches} page {'fetch' if fetches == 1 else 'fetches'}"
-    return TOOL_NOTE.format(
+    return note.format(
         allowance=(
             f"You have {allowance} and {pages} for this question, and no more."
             " A fetch that fails still counts."
@@ -625,6 +652,16 @@ def _has_asknews() -> bool:
 
 class ResearchCutShort(RuntimeError):
     """A research reply that stopped before its answer: what came back is narration."""
+
+
+class CitedSearchLlm(GeneralLlm):
+    """Use the package's URL citations on OpenRouter and Perplexity."""
+
+    @staticmethod
+    def _extract_citations(response, choices) -> list[str]:
+        urls = GeneralLlm._extract_citations(response, choices)
+        rs.observe_urls(urls)
+        return urls
 
 
 class AnthropicSearchLlm(GeneralLlm):
@@ -686,6 +723,7 @@ class AnthropicSearchLlm(GeneralLlm):
             called = [name for name in _tool_names(message) if name not in spend.WEB_TOOLS]
             asked = f", calling {', '.join(called)}" if called else ""
             raise ResearchCutShort(f"The research reply stopped early ({reason}{asked})")
+        rs.observe(message)
         fields = getattr(message, "provider_specific_fields", None) or {}
         urls: list[str] = []
         cited_page = False  # a citation of a fetched page (it carries no URL)
@@ -929,9 +967,9 @@ def build_llms(
     # touches the OpenRouter key: there Sonnet 5.5 calls Anthropic's web search tool itself.
     search_llm: GeneralLlm | None = None
     if os.getenv("PERPLEXITY_API_KEY"):
-        search_llm = GeneralLlm(model="perplexity/sonar-pro", temperature=0.1)
+        search_llm = CitedSearchLlm(model="perplexity/sonar-pro", temperature=0.1)
     elif route == "openrouter":
-        search_llm = GeneralLlm(
+        search_llm = CitedSearchLlm(
             model=trial_model("researcher")
             or os.getenv("SEARCH_MODEL")
             or f"{SONNET_MODEL['openrouter']}:online",
@@ -1098,6 +1136,7 @@ class RcForecastBot(ForecastBot):
         # research for (RESEARCH_REPORTS can run several reports for one question)
         self._reports_tried: Counter[str] = Counter()
         self._research_found: set[str] = set()
+        self._independent_news: dict[tuple[str, str], str] = {}
         # Where questions that waited once for web research are remembered; "" means no
         # later run to wait for, so none waits (see RESEARCH_RETRY_MARGIN)
         self.research_memory = os.getenv("RESEARCH_WATCH_FILE", "")
@@ -1117,7 +1156,9 @@ class RcForecastBot(ForecastBot):
     async def run_research(self, question: MetaculusQuestion) -> str:
         async with self._concurrency_limiter:
             self._reports_tried[question_key(question)] += 1
+            targeted = assigned_strategy(question) == "targeted"
             prompt = self._research_prompt(question)
+            news, web = None, False
             sources = research_sources(self._llms)
             parts: list[str] = []
             refused: BaseException | None = None  # a source Anthropic wouldn't pay for
@@ -1126,7 +1167,23 @@ class RcForecastBot(ForecastBot):
                 name = self._source_name(source)
                 try:
                     with spend.tagged(part=f"research: {name}"):
-                        text = await self._run_one_research_source(source, prompt, question)
+                        if targeted and source != ASKNEWS_RESEARCHER:
+                            token = _TARGETED_WEB.set(True)
+                            try:
+                                with rs.capture() as receipts:
+                                    text = await self._run_one_research_source(source, prompt, question)
+                            finally:
+                                _TARGETED_WEB.reset(token)
+                            assessment = rs.assess(question, text, receipts)
+                            logger.info("Research checks for %s: %s", question.page_url, assessment.summary)
+                            if trace := submission_log.current.get():
+                                trace.evidence.append(assessment.summary)
+                            text = assessment.text
+                            web = web or bool(text)
+                        else:
+                            text = await self._run_one_research_source(source, prompt, question)
+                            if targeted and source == ASKNEWS_RESEARCHER:
+                                news = rs.independent_news(text)
                 except Exception as e:  # one failed source must not sink the question
                     logger.warning(
                         f"Research source {name} failed for {question.page_url}:"
@@ -1165,6 +1222,9 @@ class RcForecastBot(ForecastBot):
                         " (once)."
                     )
                 research = "\n\n".join(parts)
+                primaries = self.predictions_per_research_report - len(self.extra_forecasters)
+                if web and news and primaries >= 2:
+                    self._independent_news[question_key(question), research] = flatten_headings(news)
             logger.info(f"Found Research for URL {question.page_url}:\n{research}")
             return research
 
@@ -1224,14 +1284,23 @@ class RcForecastBot(ForecastBot):
     ##################################### SPEND #####################################
 
     async def _run_individual_question(self, question: MetaculusQuestion) -> ForecastReport:
-        """The template's, unchanged; every model call it makes counts toward this
-        question in the run page's spend breakdown."""
+        """Keep concurrent questions separate, including on a failed comment."""
         token = _QUESTION.set(question_key(question))
+        trace = None
+        if (
+            os.getenv("SUBMISSION_LOG") and self.publish_reports_to_metaculus
+            and not isinstance(question, ConditionalQuestion)
+        ):
+            trace = submission_log.Trace(question, research_strategy(), assigned_strategy(question))
+        handle = submission_log.current.set(trace)
         try:
             with spend.tagged(question=question_key(question)):
                 return await super()._run_individual_question(question)
         finally:
             _QUESTION.reset(token)
+            submission_log.current.reset(handle)
+            if trace is not None:
+                await trace.save(self._aggregate_predictions)
 
     async def _handle_errors_in__run_individual_question(
         self, all_predictions, research_errors, all_errors, exception_group
@@ -1275,6 +1344,12 @@ class RcForecastBot(ForecastBot):
         self._forecasts_started[key] += 1
         slot = self._forecasts_started[key]
         extra = self._extra_for(slot)
+        # One primary slot per report gets the independent view when both sources worked.
+        primary = self.predictions_per_research_report - len(self.extra_forecasters)
+        news = self._independent_news.get((key, research))
+        independent = bool(news) and (slot - 1) % self.predictions_per_research_report == primary - 1
+        if independent and news:
+            research = news
         token = _EXTRA_FORECASTER.set(extra)
         try:
             with spend.tagged(part=f"forecast {slot}"):
@@ -1289,6 +1364,8 @@ class RcForecastBot(ForecastBot):
             self.research_health.record_forecast(extra.model, question=key)
         else:
             self._own_succeeded[key] += 1
+        if trace := submission_log.current.get():
+            trace.member(slot, model_of_reasoning(prediction.reasoning), prediction.prediction_value, independent)
         return prediction
 
     def _extra_for(self, slot: int) -> GeneralLlm | None:
@@ -1322,6 +1399,8 @@ class RcForecastBot(ForecastBot):
             # and each forecaster ends with a blank line, as in the package's original
             gap = "\n\n" if readable.endswith("\n") else "\n"
             tag = f"{gap}{MODEL_LINE.format(model)}" if model else ""
+            if j == 0 and model:
+                tag += f"\nSetup: {setups.current().name}"
             bullets += f"*Forecaster {j + 1}*: {readable.rstrip()}{tag}\n\n"
         return clean_indents(
             f"""
@@ -1354,6 +1433,8 @@ class RcForecastBot(ForecastBot):
         forecasts, Metaculus's own included, is within the tournament's rules. It also asks
         for a searched base rate as a count, and for a price series' latest value and
         typical move, which the forecast prompts use."""
+        if assigned_strategy(question) == "targeted":
+            return rs.brief(question, timeline(question))
         event_base_rate = (
             "Search once for the base rate: how often this kind of event happened, as a count"
             " that says what was counted: years with at least one such event (for example"
@@ -1413,7 +1494,7 @@ class RcForecastBot(ForecastBot):
             return await researcher.invoke(prompt)
         if researcher == ASKNEWS_RESEARCHER:
             return await ConfiguredAskNewsSearcher().get_formatted_news_async(
-                question.question_text
+                rs.news_query(question) if assigned_strategy(question) == "targeted" else question.question_text
             )
         if researcher in (
             "asknews/news-summaries",
@@ -1434,7 +1515,7 @@ class RcForecastBot(ForecastBot):
             return await searcher.invoke(prompt)
         if not researcher or researcher in NO_RESEARCH_SETTINGS:
             return ""
-        return await GeneralLlm(model=researcher).invoke(prompt)
+        return await CitedSearchLlm(model=researcher).invoke(prompt)
 
     ##################################### AGGREGATION #####################################
 
@@ -1442,6 +1523,7 @@ class RcForecastBot(ForecastBot):
         self,
         predictions: list[PredictionTypes],
         question: MetaculusQuestion,
+        *, diagnostics: bool = True,
     ) -> PredictionTypes:
         """Binary: trimmed mean (drop the single highest and lowest) once there are at
         least four predictions; it beat the median in Halawi et al. (2024). Numeric,
@@ -1452,7 +1534,7 @@ class RcForecastBot(ForecastBot):
             values = sorted(float(p) for p in predictions)  # type: ignore[arg-type]
             return float(statistics.mean(values[1:-1]))  # type: ignore[return-value]
         if isinstance(question, (NumericQuestion, DateQuestion)) and len(predictions) >= 2:
-            return forecast_guards.mixture(predictions, question)  # type: ignore[arg-type,return-value]
+            return forecast_guards.mixture(predictions, question, diagnostics=diagnostics)  # type: ignore[arg-type,return-value]
         return await super()._aggregate_predictions(predictions, question)
 
     ##################################### BINARY QUESTIONS #####################################
@@ -1460,6 +1542,9 @@ class RcForecastBot(ForecastBot):
     async def _run_forecast_on_binary(
         self, question: BinaryQuestion, research: str
     ) -> ReasonedPrediction[float]:
+        market_guidance = rs.GUIDANCE if assigned_strategy(question) == "targeted" else (
+            "a recent forecast on this question or a close match from a liquid market or Metaculus is strong evidence: move away from it only for a reason you can name, such as different criteria or dates. A thin or stale market is weak evidence."
+        )
         prompt = clean_indents(
             f"""
             You are a superforecaster with an excellent calibration record. Your forecast is scored with a log score, so confident errors are punished hard and hedging when you have real evidence also costs you.
@@ -1471,24 +1556,24 @@ class RcForecastBot(ForecastBot):
             {question.background_info}
 
 
-            This question's outcome will be determined by the specific criteria below. These criteria have not yet been satisfied:
+            Use the criteria below. Check whether the event already qualified, is still possible, has become impossible, or remains uncertain. Distinguish an event at any time from a state on a date that could reverse. Separate the event deadline from forecast close and later confirmation. Cite dated evidence for any claim that the outcome is settled.
             {question.resolution_criteria}
 
             {question.fine_print}
 
 
-            Research gathered today from independent sources (it may be incomplete, outdated or wrong; weigh each item by its source and date):
+            Research gathered for this question (it may be incomplete, outdated or wrong; weigh each item by its source and date):
             {research}
 
             {timeline(question)}
 
             Work through these steps briefly before answering:
             (a) The question: in one sentence, what exactly must happen, by when, and according to which source. Forecast that question, not a related one.
-            (b) Time left: how long until the outcome is known, and how much can realistically change in that time?
+            (b) Time left: how long can the outcome still change under the criteria? What may already have happened but remain unreported? For an any-time event, account for that possibility separately before applying a remaining-time base rate.
             (c) Outside view: name the most relevant reference class and its base rate. If several apply, say which you trust most and why. For an event that could happen on any day, convert the base rate to the time left: from the share of years with at least one such event, p, about 1 - (1 - p)^(days left / 365); from a number of events per year, r, about 1 - e^(-r x days left / 365). A base rate already counted over windows like this question's (the same months in past years) needs no rescaling.
             (d) Status quo: start from the current state the named source shows. Decide whether the status quo means nothing changes, or a process already under way reaching its scheduled end (a deadline arriving, a trend continuing). The world changes slowly most of the time, so give the status quo extra weight, especially when little time is left.
             (e) Inside view: the specific, dated evidence that should move you away from the base rate, and roughly how far. Separate facts from speculation, and note what you could not find out. An announced target date shows a plan exists, not that it will be met; official timelines often slip. A search that finds nothing is not evidence that something did not happen, unless the source would certainly have reported it.
-            (f) Markets and prices: a recent forecast on this question or a close match from a liquid market or Metaculus is strong evidence: move away from it only for a reason you can name, such as different criteria or dates. A thin or stale market is weak evidence. If the question asks whether a traded price or index will be past a level, also estimate where it will be (its latest value, and its {DAILY_VOLATILITY} times the square root of the days it trades before the deadline), then read off the chance. Reaching a level not yet reached at any time before the deadline is more likely than being past it on the final day: about twice as likely if intraday prices count and several weeks are left. If only daily closes count it is less: about the same with 1 trading day left, 1.2 times with 2-3, 1.4 times at a week, 1.5 times at two weeks, and somewhat less again for levels far from today's price.
+            (f) Markets and prices: {market_guidance} If the question asks whether a traded price or index will be past a level, also estimate where it will be (its latest value, and its {DAILY_VOLATILITY} times the square root of the days it trades before the deadline), then read off the chance. Reaching a level not yet reached at any time before the deadline is more likely than being past it on the final day: about twice as likely if intraday prices count and several weeks are left. If only daily closes count it is less: about the same with 1 trading day left, 1.2 times with 2-3, 1.4 times at a week, 1.5 times at two weeks, and somewhat less again for levels far from today's price.
             (g) The strongest case for the outcome you currently think less likely. Then check your number both ways: out of 100 questions like this one, about how many resolve Yes? Would a Yes surprise you at this probability? Would a No?
             (h) Reconcile these into one probability. Avoid 0% and 100%, and go below 3% or above 97% only when the outcome is effectively already determined.
             {self._get_conditional_disclaimer_if_necessary(question)}
@@ -1505,15 +1590,17 @@ class RcForecastBot(ForecastBot):
         prompt: str,
     ) -> ReasonedPrediction[float]:
         forecaster = self._forecaster()
-        reasoning = await forecaster.invoke(prompt)
+        reasoning = await fv.invoke(forecaster, prompt)
         logger.info(f"Reasoning for URL {question.page_url}: {reasoning}")
-        binary_prediction: BinaryPrediction = await parse(
-            reasoning,
-            BinaryPrediction,
-            model=self.get_llm("parser", "llm"),
-            num_validation_samples=self._structure_output_validation_samples,
-        )
-        decimal_pred = max(0.01, min(0.99, binary_prediction.prediction_in_decimal))
+        decimal_pred = fv.binary_probability(reasoning)
+        if decimal_pred is None:
+            binary_prediction: BinaryPrediction = await parse(
+                fv.binary_block(reasoning),
+                BinaryPrediction,
+                model=self.get_llm("parser", "llm"),
+                num_validation_samples=self._structure_output_validation_samples,
+            )
+            decimal_pred = fv.checked_binary(reasoning, binary_prediction.prediction_in_decimal)
 
         logger.info(
             f"Forecasted URL {question.page_url} with prediction: {decimal_pred}."
@@ -1527,6 +1614,9 @@ class RcForecastBot(ForecastBot):
     async def _run_forecast_on_multiple_choice(
         self, question: MultipleChoiceQuestion, research: str
     ) -> ReasonedPrediction[PredictedOptionList]:
+        market_guidance = rs.GUIDANCE if assigned_strategy(question) == "targeted" else (
+            "Any recent forecast from a liquid market or Metaculus on this question or a close match. Treat it as strong evidence and move away from it only for a reason you can name, such as different criteria or dates; a thin or stale market is weak evidence."
+        )
         prompt = clean_indents(
             f"""
             You are a professional forecaster interviewing for a job.
@@ -1554,7 +1644,7 @@ class RcForecastBot(ForecastBot):
             (a) The time left until the outcome to the question is known.
             (b) The status quo outcome if nothing changed.
             (c) For a contest or ranking: how often the favourite or current leader actually wins in comparable cases and, if the favourite fails, the most likely way it happens.
-            (d) Any recent forecast from a liquid market or Metaculus on this question or a close match. Treat it as strong evidence and move away from it only for a reason you can name, such as different criteria or dates; a thin or stale market is weak evidence.
+            (d) {market_guidance}
             (e) A description of a scenario that results in an unexpected outcome.
 
             {self._get_conditional_disclaimer_if_necessary(question)}
@@ -1562,11 +1652,8 @@ class RcForecastBot(ForecastBot):
 
             Your probabilities must add up to 100%.
 
-            The last thing you write is your final probabilities for the N options in this order {question.options} as:
-            Option_A: Probability_A
-            Option_B: Probability_B
-            ...
-            Option_N: Probability_N
+            Finish with exactly one line per option, including zeros, in this order {question.options}.
+            Write each exact option name followed by a colon and its percentage, e.g. Name: 12.5%.
             """
         )
         return await self._multiple_choice_prompt_to_forecast(question, prompt)
@@ -1586,19 +1673,18 @@ class RcForecastBot(ForecastBot):
             """
         )
         forecaster = self._forecaster()
-        reasoning = await forecaster.invoke(prompt)
+        reasoning = await fv.invoke(forecaster, prompt)
         logger.info(f"Reasoning for URL {question.page_url}: {reasoning}")
-        # Parsed without the package's validator, which rejects a confident answer with
-        # several 0% options and would do so again on every retry; option_list floors
-        # and renormalises instead (forecast_guards.py)
-        guesses: list[forecast_guards.OptionGuess] = await parse(
-            text_to_structure=reasoning,
-            output_type=list[forecast_guards.OptionGuess],
-            model=self.get_llm("parser", "llm"),
-            num_validation_samples=self._structure_output_validation_samples,
-            additional_instructions=parsing_instructions,
-        )
-        predicted_option_list = forecast_guards.option_list(guesses, question.options)
+        predicted_option_list = fv.options(reasoning, question.options)
+        if predicted_option_list is None:
+            guesses: list[forecast_guards.OptionGuess] = await parse(
+                text_to_structure=fv.option_block(reasoning, question.options),
+                output_type=list[forecast_guards.OptionGuess],
+                model=self.get_llm("parser", "llm"),
+                num_validation_samples=self._structure_output_validation_samples,
+                additional_instructions=parsing_instructions,
+            )
+            predicted_option_list = fv.checked_options(reasoning, question.options, guesses)
 
         logger.info(
             f"Forecasted URL {question.page_url} with prediction: {predicted_option_list}."
@@ -1649,7 +1735,7 @@ class RcForecastBot(ForecastBot):
             (a) The time left until the outcome to the question is known.
             (b) The outcome if nothing changed.
             (c) The outcome if the current trend continued.
-            (d) The expectations of experts and markets.
+            (d) The expectations of experts and markets. {rs.GUIDANCE if assigned_strategy(question) == "targeted" else ""}
             (e) A brief description of an unexpected scenario that results in a low outcome.
             (f) A brief description of an unexpected scenario that results in a high outcome.
             (g) If the question is about a traded price, index or rate: its latest value and its {DAILY_VOLATILITY}. Unless the value cannot move before resolution (a policy rate with no decision in the window) or a hard limit holds it, keep your 10th to 90th percentile range at least as wide as about 1.3 x that daily volatility x the square root of the days it trades before the deadline, on each side of the latest value, in percent terms. If earnings, a central-bank meeting or another scheduled release that can move it falls inside the window, go wider than this.
@@ -1676,7 +1762,7 @@ class RcForecastBot(ForecastBot):
         prompt: str,
     ) -> ReasonedPrediction[NumericDistribution]:
         forecaster = self._forecaster()
-        reasoning = await forecaster.invoke(prompt)
+        reasoning = await fv.invoke(forecaster, prompt)
         logger.info(f"Reasoning for URL {question.page_url}: {reasoning}")
         parsing_instructions = clean_indents(
             f"""
@@ -1692,12 +1778,13 @@ class RcForecastBot(ForecastBot):
             """
         )
         percentile_list: list[Percentile] = await parse(
-            reasoning,
+            fv.percentile_block(reasoning),
             list[Percentile],
             model=self.get_llm("parser", "llm"),
             additional_instructions=parsing_instructions,
             num_validation_samples=self._structure_output_validation_samples,
         )
+        fv.check_percentiles(reasoning, percentile_list)
         prediction = NumericDistribution.from_question(
             forecast_guards.spread_repeats(percentile_list, question), question
         )
@@ -1751,7 +1838,7 @@ class RcForecastBot(ForecastBot):
             (a) The time left until the outcome to the question is known.
             (b) The outcome if nothing changed.
             (c) The outcome if the current trend continued.
-            (d) The expectations of experts and markets.
+            (d) The expectations of experts and markets. {rs.GUIDANCE if assigned_strategy(question) == "targeted" else ""}
             (e) A brief description of an unexpected scenario that results in a low outcome.
             (f) A brief description of an unexpected scenario that results in a high outcome.
 
@@ -1778,7 +1865,7 @@ class RcForecastBot(ForecastBot):
         prompt: str,
     ) -> ReasonedPrediction[NumericDistribution]:
         forecaster = self._forecaster()
-        reasoning = await forecaster.invoke(prompt)
+        reasoning = await fv.invoke(forecaster, prompt)
         logger.info(f"Reasoning for URL {question.page_url}: {reasoning}")
         parsing_instructions = clean_indents(
             f"""
@@ -1790,13 +1877,14 @@ class RcForecastBot(ForecastBot):
             """
         )
         date_percentile_list: list[DatePercentile] = await parse(
-            reasoning,
+            fv.percentile_block(reasoning),
             list[DatePercentile],
             model=self.get_llm("parser", "llm"),
             additional_instructions=parsing_instructions,
             num_validation_samples=self._structure_output_validation_samples,
         )
 
+        fv.check_percentiles(reasoning, date_percentile_list)
         percentile_list = [
             Percentile(
                 percentile=percentile.percentile,
@@ -1995,6 +2083,13 @@ class CommentWatchClient(MetaculusClient):
         super().__init__(*args, **kwargs)
         self.comments_failed: dict[int, str] = {}  # post id -> error type
 
+    def _post_question_prediction(self, question_id: int, forecast_payload: dict) -> None:
+        started = datetime.now(timezone.utc)
+        super()._post_question_prediction(question_id, forecast_payload)
+        # The package already retried and raised on failure. No second POST.
+        if trace := submission_log.current.get():
+            trace.accepted(question_id, forecast_payload, started)
+
     def post_question_comment(self, post_id: int, comment_text: str, *args, **kwargs) -> None:
         try:
             super().post_question_comment(post_id, comment_text, *args, **kwargs)
@@ -2030,6 +2125,8 @@ def make_bot(
     # never more extras than the bot's own forecasts, so with fewer than four members the
     # median can't leave the bot's own model out (one own forecast: one extra, a mean)
     extras = build_extra_forecasters()[:predictions]
+    if metaculus_client is None and publish and os.getenv("SUBMISSION_LOG"):
+        metaculus_client = CommentWatchClient()
     return RcForecastBot(
         research_reports_per_question=reports,
         predictions_per_research_report=predictions + len(extras),
@@ -2111,6 +2208,7 @@ def run_report(
     lines.append(f"- Research sources: {', '.join(configured) if configured else 'none'}.")
     # which version of the bot made this run's forecasts (setups.py, JUDGING.md)
     lines.append(f"- Setup: {setups.describe(setups.current())}.")
+    lines.append(f"- Research strategy: {research_strategy()}.")
     if health.sources:
         lines += ["", "| Research source | Searches | Worked | Failed |", "|---|---|---|---|"]
         lines += _tally_rows(health.sources)
@@ -2361,6 +2459,7 @@ def main() -> None:
     run_mode: Literal["tournament", "metaculus_cup", "test_questions"] = args.mode
 
     check_environment(strict=True)
+    research_strategy()
     # A mistyped AskNews, effort or PAY_WITH setting stops the run here, not quietly later
     asknews_strategy()
     asknews_articles()
@@ -2503,6 +2602,18 @@ def main() -> None:
         went_through.update(
             question_key(q) for q, r in zip(questions, results) if not isinstance(r, BaseException)
         )
+        if research_strategy() == "split":
+            # Show selection into the scorecard. A failed comment still left
+            # an accepted forecast, while a deferred question may retry later.
+            attempted = [q for q in questions if not skip_previous or not q.already_forecasted]
+            for arm in ("control", "targeted"):
+                outcomes = [
+                    not isinstance(r, BaseException) or q.id_of_post in poster.comments_failed
+                    for q, r in zip(attempted, results) if assigned_strategy(q) == arm
+                ]
+                if outcomes:
+                    status = "posted" if publish else "completed"
+                    passes.append(f"- {label} {arm}: {sum(outcomes)}/{len(outcomes)} attempts {status}.")
         notes.extend(comment_alerts(questions, poster.comments_failed))
         return results
 

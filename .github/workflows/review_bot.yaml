@@ -55,11 +55,22 @@ jobs:
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           DAYS: ${{ inputs.days || 120 }}
+      - name: Restore encrypted submissions
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: submissions.fernet
+          key: submissions-reader-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: submissions-v1-
       - name: Add the calibration scorecard
         continue-on-error: true # never at the cost of bot-review's summary or the artifact
         run: |
           echo >> review.md
           poetry run python scorecard.py review.json >> review.md
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          SUBMISSION_LOG: submissions.fernet
+          SUBMISSION_LOG_KEY: ${{ secrets.SUBMISSION_LOG_KEY }}
       - name: Look for missed questions
         if: ${{ !cancelled() }} # also when the review step failed: this check doesn't need it
         continue-on-error: true # never at the cost of bot-review's summary or the artifact
@@ -82,4 +93,5 @@ jobs:
           path: |
             review.json
             review.md
+            submissions.fernet
           retention-days: 90

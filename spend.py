@@ -168,6 +168,22 @@ class Ledger:
 _ledger: ContextVar[Ledger | None] = ContextVar("spend_ledger", default=None)
 _question: ContextVar[str | None] = ContextVar("spend_question", default=None)
 _part: ContextVar[str | None] = ContextVar("spend_part", default=None)
+_stops: ContextVar[list[str] | None] = ContextVar("response_stops", default=None)
+
+
+@contextmanager
+def capture_stops() -> Iterator[list[str]]:
+    """Capture finish reasons for one invocation, even outside a spend ledger.
+
+    A parser may make several calls. Its tasks inherit this list, never a sibling
+    forecaster's list. Leave the decision about incomplete answers to the caller.
+    """
+    stops: list[str] = []
+    token = _stops.set(stops)
+    try:
+        yield stops
+    finally:
+        _stops.reset(token)
 
 
 @contextmanager
@@ -394,9 +410,8 @@ def _tools_note(call: Call) -> str:
 
 def _stop_note(call: Call) -> str:
     """Why the model stopped writing, as litellm reports it ("stop": it finished; "length":
-    it hit the token cap), on every line whose tools note doesn't already say it. A
-    forecaster's reply cut at the cap is parsed like a whole one, so this line is where a
-    cut reply shows. "-" when the response gave no reason."""
+    it hit the token cap), on every line whose tools note doesn't already say it.
+    "-" when the response gave no reason."""
     return "" if _tools_note(call) else f" | stop {call.stop or '-'}"
 
 
@@ -498,6 +513,10 @@ def metered(acompletion: Callable[..., Any]) -> Callable[..., Any]:
             record_raised(model, e)
             raise
         record_response(model, response, time.monotonic() - started)
+        stops = _stops.get()
+        choices = _field(response, "choices") if stops is not None else None
+        if stops is not None and choices:
+            stops.append(str(_field(choices[0], "finish_reason") or ""))
         try:
             if raw:
                 log_trace(raw[-1])

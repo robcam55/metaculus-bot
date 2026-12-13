@@ -2,15 +2,10 @@
 The bot's setups, dated: which version of the bot made each forecast, for the weekly
 scorecard's "By setup" rows, the run page, and the judging rules in JUDGING.md.
 
-Add an entry with every change that alters forecasts (prompts, models, research,
-aggregation), dated when it went live. For code that is the merge into main, since every
-run checks main out afresh. For a repository variable it is the variable's update time,
-which `gh variable list` shows. A change that doesn't touch forecasts, such as an alert or a
-check, gets no entry. Entries are never edited after their rows have been read; a wrong
-date gets a correction noted beside it.
-
-A forecast's setup comes from its run's time. A forecast whose posted summary has no
-"Model:" line (main.py, MODEL_LINE) is always s1, because that line arrived with s2.
+Add an entry for changes that alter forecasts. Starting with s6, code releases
+identify themselves in the posted summary, so testing on a branch needs no assumed
+deployment date. Date variable-only changes when they go live. Keep the old dated
+entries unchanged for historical rows. A summary with no Model line is s1.
 Standard library only, so scorecard.py can import it alone.
 """
 
@@ -23,7 +18,7 @@ from datetime import datetime, timezone
 @dataclass(frozen=True)
 class Setup:
     name: str
-    since: datetime | None  # when it went live (UTC); None for the first
+    since: datetime | None  # UTC for date-based entries, None for s1 and explicit tags
     change: str
 
 
@@ -49,6 +44,7 @@ SETUPS = (
         datetime(2026, 11, 9, 0, 10, 19, tzinfo=timezone.utc),
         "empty web research waits once for the next run (#20)",
     ),
+    Setup("s6", None, "outcome checks, validated answers and logged research assignment"),
 )
 
 # JUDGING.md rule A compares this setup and later ones against s1: s2 and s3 lost most of
@@ -71,8 +67,8 @@ def setup_at(when: datetime | None, tagged: bool = True) -> Setup:
 
 
 def current(now: datetime | None = None) -> Setup:
-    """The setup live now, for the run page."""
-    return setup_at(now or datetime.now(timezone.utc))
+    """This checkout's setup, or the historical date-based one for a given time."""
+    return SETUPS[-1] if now is None else setup_at(now)
 
 
 def from_(name: str) -> list[str]:
@@ -82,5 +78,7 @@ def from_(name: str) -> list[str]:
 
 
 def describe(setup: Setup) -> str:
-    since = f"since {setup.since:%Y-%m-%d %H:%M} UTC" if setup.since else "before s2"
+    since = "before s2" if setup.name == "s1" else "explicit tag"
+    if setup.since:
+        since = f"since {setup.since:%Y-%m-%d %H:%M} UTC"
     return f"{setup.name} ({since}): {setup.change}"

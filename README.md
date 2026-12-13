@@ -6,6 +6,93 @@ template's own README follows below. This bot is the external accuracy lab for r
 a personal forecasting and paper-trading project. The tournament scores hundreds of
 questions a season against professional forecasters, with no money at risk.
 
+## Evaluating the s6 changes
+
+The first forecast summary in each report now carries an explicit `Setup: s6` line.
+The new code checks whether a binary event may have qualified already and separates the
+event window from forecast close and adjudication. All research settings use these
+changes. The panel sizes, model choices, mixture and spending limits stay the same.
+
+**Answer checks.** Standard final probabilities and option lists are read directly.
+For supported variants, the parser sees only the final lines and its output must agree
+with them. Numeric and date forecasts still use the parser for units and times. The bot
+checks the levels, ordering, plain numbers and ISO dates. A reported cutoff, missing
+answer, ambiguous labels or inconsistent parse fails that member. A completed curve
+with fewer levels still follows the existing short-answer policy. Watch member failures
+and missed questions when first running this version.
+
+### Trying the research changes
+
+The tournament workflow reads the repository variable `RESEARCH_STRATEGY`. The manual
+Test Bot uses its own `research_strategy` input in the testing area.
+
+| Setting | Assignment |
+| --- | --- |
+| `control` or unset | Existing research path with the s6 answer checks. |
+| `targeted` | Question-specific research for every supported question. |
+| `split` | Assign each question to one path with a stable, approximately even hash of its ID. Retrying a question keeps the assignment. |
+
+The targeted path asks for the deciding source, dated observations, relevant history,
+contradictory evidence and directly comparable contracts. The brief varies for events,
+counts, prices, time series, options and dates. An available web fetch goes to the named
+source first. The bot distinguishes a document citation from a cited URL, a search
+result and an attempted fetch. For a market to qualify as a candidate, the reported
+settlement terms must match across seven fields, with a cited URL, a timestamped price,
+current status and a positive liquidity measure. The model must check the underlying
+evidence. These checks cannot establish the truth of the extracted terms or claims.
+
+If both web research and suitable dated AskNews articles are available and at least
+two primary slots are running, one primary receives only filtered news. Others keep
+the combined evidence. This reuses existing calls. A single primary retains the full
+report. Conditional questions stay on control. To stop the research experiment, set
+`RESEARCH_STRATEGY` to `control` or remove it. Rolling back the answer checks requires
+reverting the code.
+
+Test the paths on synthetic or testing-area questions first. Keep one autonomous
+tournament forecast and its comment. Never preview live or upcoming tournament
+forecasts for tuning. Choose an evaluation window before the split, keep other
+settings stable and compare within tournaments. Check submission rates and costs
+alongside score differences. The split compares different questions. Correlated events
+and selective failures can make its standard errors too optimistic.
+
+### Reading the weekly review
+
+**Confirmed submissions** matches resolved, scored Fall 2026 and MiniBench questions
+to accepted payloads by question, post and submission time. The weekly review checks
+categorical probabilities against the review and numeric bin mass against the official
+baseline score when available. It counts exclusions separately. Before logging began
+the review had no exact grids. Historical comment ranges and Rule C remain available
+as proxies under the existing [judging rules](JUDGING.md).
+
+* A numeric, discrete or date outcome contributes one observation. Its probability bin
+  spans an interval on the submitted CDF. Its fractional overlap with the bottom 10%,
+  middle 80% and top 10% measures calibration even for wide discrete bins. The table
+  also compares actual outside outcomes with the summed probability assigned there.
+* Each paired model comparison removes every draw of one model and reapplies the
+  aggregation and serialization rules locally, at submission time. Positive points
+  favor the full panel. No alternative goes to Metaculus. A single-model panel has no
+  removal comparison.
+* The split table uses only split assignments, including fallbacks. A news-only count
+  shows how often that view reached the panel. Its subgroup average is descriptive.
+
+**Storage.** The tournament workflow appends authenticated encrypted records to
+`submissions.fernet`. They contain IDs, times, commit, research settings, check
+summaries, model IDs, submitted probabilities, scales and model-removal alternatives.
+Question prose, model replies and credentials are excluded from this log. The existing
+workflow logs and posted comments have their own visibility.
+
+Prefer setting a stable random `SUBMISSION_LOG_KEY` repository **secret** before the
+first run. Otherwise the bot derives a separate encryption key from `METACULUS_TOKEN`.
+Changing the source secret makes older records unreadable without the old secret.
+Keep it available privately for recovery. The cumulative Actions cache can be evicted.
+Each posting run saves its encrypted additions as a recovery artifact, and the weekly
+review archives the encrypted snapshot it found, both with 90-day retention. To recover
+locally, append complete missing lines from the per-run artifacts to the snapshot once.
+Duplicate submissions are excluded as ambiguous. Set `SUBMISSION_LOG` to that file
+and provide the original secret in the environment before running
+`poetry run python scorecard.py review.json`. Missing or damaged logs leave historical
+measures available. Logging is off locally unless a path is set.
+
 ## What's different from the template
 
 The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts.py`,
@@ -209,8 +296,7 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
   where numeric outcomes fell against the forecasters' 10th and 90th percentiles; the
   probability given to the winning option on multiple choice; mean spot peer by kind of
   question (prices and markets, status on a date, sports, reported counts, other, from the
-  title), before and under the 2026-10-30 rules; by setup, each forecast under the dated
-  setup (`setups.py`) live when it was posted; and, paired on the same questions, the
+  title), before and under the 2026-10-30 rules, by setup (`setups.py`), and the
   aggregate against its own members and each model against the most common one.
   [JUDGING.md](JUDGING.md) says which rows judge which change, written before their data
   arrived. Each run's page names the setup it ran.
@@ -221,7 +307,9 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
   once a day beside the model watch. One issue opens for each week that has a miss. It
   should read 0.
 
-Offline checks (no keys): `python tests/check_rc_bot.py`. They also run on every pull
+Offline checks need no keys. Run `python tests/check_rc_bot.py`,
+`python -m unittest discover -s tests -p "test_*.py"` and `node trigger/test.mjs`.
+They also run on every pull
 request and push to `main`, on the packages `poetry.lock` pins, which the forecasting runs
 install (`.github/workflows/checks.yaml`). A local virtualenv can drift from the lock: a
 newer local litellm once hid a call that crashes on the pinned one.
@@ -380,9 +468,9 @@ newer local litellm once hid a call that crashes on the pinned one.
        one-forecast tier). They run at `FORECASTER_EFFORT`, sent as OpenRouter's reasoning
        effort, with a 32,000-token cap a call. Two GPT-6.1 Sol forecasts at high effort add
        roughly $0.06-0.16 a question; Gemini 4 Argon's price reportedly doubles on Dec 1.
-    4. Judge it with the weekly scorecard's "Members and models" table: each model against
-       Opus on the same questions, which needs far fewer questions than comparing peer
-       scores. An extra that fails (no OpenRouter credit, say) only drops out of that
+    4. Check the weekly scorecard’s paired “Marginal contribution by model” table to see
+       what each model added to the panel. “Members and models” still compares individual
+       forecasts on categorical questions. An extra that fails (no OpenRouter credit, say) only drops out of that
        question: whether a question goes ahead depends on the bot's own forecasts alone,
        and extras never carry a question by themselves. The run page counts the failures
        and annotates them, and a question that goes out with none of its extras' forecasts
@@ -427,7 +515,7 @@ The main architectural choices and the reasons behind them. Each links to where 
     - GitHub fired this repo's 20-minute schedule only about five times a day: 45 runs between Sep 23 and Oct 2, a median of 5 hours apart. That would miss roughly half the questions.
     - A Worker's cron trigger is a reliable clock that needs no server, and its token can touch only this repo's Actions.
     - Rob chose it over a workflow that re-triggers itself, which needs no token but keeps a GitHub runner busy around the clock.
-  - **Why no storage.** Metaculus keeps the forecasts, and OpenRouter keeps the spend. One exception since 2026-11-04: the last 12 research outcomes, 0s and 1s with no question text, sit in the Actions cache so the research watch can see across runs. Since [#20](https://github.com/robcam55/metaculus-bot/pull/20) (2026-11-09 00:10 UTC) the same file also keeps the page URLs of up to 200 questions that waited once for web research. Losing it only shortens the window and lets a question wait a second time.
+  - **What persists.** The encrypted s6 submission log above supports the weekly review. Since 2026-11-04, the last 12 research outcomes, 0s and 1s with no question text, sit in the Actions cache so the research watch can see across runs. Since [#20](https://github.com/robcam55/metaculus-bot/pull/20) (2026-11-09 00:10 UTC) the same file also keeps the page URLs of up to 200 questions that waited once for web research. Losing it only shortens the window and lets a question wait a second time.
   - **Why off by default.** Runs the clocks start stay off until `BOT_ENABLED`, so they can't fail every 20 minutes before the secrets exist.
   - **Why the backup clock is a workflow of its own.** GitHub disables a scheduled workflow in a public repo after 60 days without a commit, and the disable refuses every trigger, `workflow_dispatch` included. With the backup schedule inside the tournament workflow, that pause (about Dec 23 from the Oct 24 commit, two weeks before the season ends) would have stopped the Worker's runs too. The tournament workflow now has no schedule; only the backup can lapse.
   - **Why a watchdog.** When GitHub turns the Worker away, the error shows only in Cloudflare's logs and the bot drops to the backup clock, every four hours or so, missing a third to two thirds of FutureEval questions with every run green. `clock_watchdog.py` opens an issue when no Worker run is under two hours old.
@@ -556,7 +644,7 @@ The main architectural choices and the reasons behind them. Each links to where 
 
   — Rob's go-ahead of 2026-11-08 ("All recommended") to the wait-and-retry on the [next-steps page](https://claude.ai/artifact/7Lazv9L3zN6bP3sif7z3xi), which replaced Claude's earlier `basic:5` recommendation. That page described the wait, the 45-minute margin and logging the tool's name. Waiting only once, remembered between runs, counting a failed reply as empty and leaving the run green were Claude's design choices, which Rob ratified in chat on 2026-11-08 ("Merged, all ratified"). Three more were Claude's, put to him separately, and he ratified them the same evening ("Ratified, all five"): keeping that memory as the questions' page URLs in the research watch's cached file, which widens the 2026-11-04 cache exception; not waiting after a refusal at the spend limit; and counting a reply that stops at `tool_calls` as stopped early in the research watch.
 - **Setups dated in one list, and judging rules written before the data (2026-11-08).** Until now the scorecard could split forecasts only by whether their comment had the "Model:" line, so the extra members (11-01), the research fix (11-04) and the empty-report wait (11-09) would have shared one "since 2026-10-30" row. A skeptic's review of the enhancement queue found that every later decision depends on telling these apart.
-  - **How a forecast gets its setup.** `setups.py` lists each change that alters forecasts, with the time it went live: the merge for code, the variable's update time for a setting. The scorecard places each forecast by the time its scored run posted it. A comment without the "Model:" line is always s1. The run page names the setup it ran. The posted comment itself is unchanged: bot-review parses its layout for the paired rows, and the run's time already places it. A run that started just before a merge is tagged with the new setup; at a minute or two a run, that's rare.
+  - **How a forecast gets its setup.** `setups.py` lists each change that alters forecasts, with the time it went live: the merge for code, the variable's update time for a setting. For s1–s5 the scorecard uses posting time and the presence of the model line. From s6 it reads an explicit setup line in the summary. Missing or late comments leave attribution unknown unless the submission predates s2. The confirmed submission tables work independently of comments.
   - **Judging rules first ([JUDGING.md](JUDGING.md)).** Written on 2026-11-08, before the 11-09 review, the first to include forecasts made after 10-31. Peer scores have a standard deviation of 25 to 35 a question, so the rules set minimum samples and a 2-standard-error bar. They prefer paired and process measures, and they judge the prompt rules on s4 and later, because s2 and s3 lost most of their research.
 
   — Rob's go-ahead of 2026-11-08 ("All recommended") to the setup tag and to writing the judging rules before Monday's numbers, on the [next-steps page](https://claude.ai/artifact/7Lazv9L3zN6bP3sif7z3xi). The judging rules with their thresholds, judging rule A on s4 and later, and tagging by run time rather than in the comment were Claude's choices, which Rob ratified in chat on 2026-11-08 ("Merged, all ratified"), at about 8:56 PM ET, just after merging #21 and before any review run with the by-setup rows.
