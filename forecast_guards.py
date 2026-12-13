@@ -13,8 +13,8 @@ every forecast are paid for. The 2026-10-28 review reproduced each case offline:
   to 100% within 1%. It also clamps every option to [1%, 99%], renormalises, and raises if
   any option moved by more than 5 points. So a confident answer with several 0% options
   fails, and the same parsing prompt fails the same way on every retry. `option_list`
-  parses leniently instead and floors each option at 1%, which the validator then accepts
-  unchanged.
+  checks the named probabilities, allows a rounding error of up to two points and
+  floors each option at 1%, which the validator then accepts unchanged.
 - Numeric and date: the package accepts any two percentiles, and puts an open bound
   halfway between the outermost stated level and 0% or 100%. An answer that stops at the
   80th percentile so puts 10% beyond an open upper bound, not 5%. `short_answer` names
@@ -56,7 +56,7 @@ logger = logging.getLogger(__name__)
 MIN_OPTION_PROBABILITY = 0.01
 # A forecast whose probabilities sum this far from 100% is more likely misparsed than
 # misadded, so it fails rather than being rescaled
-MAX_SUM_ERROR = 0.25
+MAX_SUM_ERROR = 0.02
 
 
 def _standardize_cdf_bounded(self, cdf: list[float] | np.ndarray) -> list[float]:
@@ -212,7 +212,8 @@ def _band(heights: np.ndarray, x_axis: list[float]) -> tuple[float, float]:
 
 
 def mixture(
-    predictions: list[NumericDistribution], question: NumericQuestion | DateQuestion
+    predictions: list[NumericDistribution], question: NumericQuestion | DateQuestion,
+    *, diagnostics: bool = True,
 ) -> NumericDistribution:
     """The forecasts' mean CDF, the mixture of their distributions. Under the log score the
     plain mixture never scores below the average of its members. A forecast whose own
@@ -236,13 +237,14 @@ def mixture(
             if _band(heights[i], x_axis)[1] >= low and _band(heights[i], x_axis)[0] <= high
         ]
         if len(inside) >= 2 and len(inside) < len(predictions):
-            logger.info(
-                f"Numeric mixture: left out {len(predictions) - len(inside)} forecast(s) far"
-                f" from the others for {question.page_url}"
-            )
+            if diagnostics:
+                logger.info(
+                    f"Numeric mixture: left out {len(predictions) - len(inside)} forecast(s) far"
+                    f" from the others for {question.page_url}"
+                )
             kept = inside
     try:  # report only: `kept` is not touched, so nothing is left out for being short
-        short = [why for prediction in predictions if (why := short_answer(prediction))]
+        short = [why for prediction in predictions if (why := short_answer(prediction))] if diagnostics else []
         if short:
             logger.warning(
                 f"Numeric mixture: {len(short)} short forecast(s) for {question.page_url},"
@@ -267,7 +269,7 @@ class OptionGuess(BaseModel):
 
 
 def _name_key(name: str) -> str:
-    name = re.sub(r"^\s*option[\s_:-]*(?=\S)", "", name.strip(), flags=re.IGNORECASE)
+    name = re.sub(r"^option[\s_:-]+(?=\S)", "", name.strip(), flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", name).strip(" :.*\"'").casefold()
 
 
@@ -299,20 +301,38 @@ def option_list(guesses: list[OptionGuess], options: list[str]) -> PredictedOpti
     spacing and an "Option" prefix. Percentages are read as such, and the sum is
     renormalised. A missing option, or a sum far from 100%, fails this one forecast: the
     question goes ahead on the others."""
-    by_key: dict[str, float] = {}
+    if len(options) < 2 or len(set(options)) != len(options):
+        raise ValueError("Expected at least two distinct options")
+    by_name: dict[str, float] = {}
     for guess in guesses:
-        by_key.setdefault(guess.option_name, guess.probability)
-        by_key.setdefault(_name_key(guess.option_name), guess.probability)
-    values: list[float] = []
+        name = guess.option_name
+        if name not in options:
+            matches = [o for o in options if _name_key(o) == _name_key(name)]
+            # The prompt's Option_A, Option_B, ... refer to question order.
+            # Prefer actual names when, for instance, one of the options is "A".
+            label = re.fullmatch(r"option[ _]+([A-Z])", name, re.I)
+            if not matches and label:
+                index = ord(label[1].upper()) - ord("A")
+                if 0 <= index < len(options):
+                    matches = [options[index]]
+            if len(matches) != 1:
+                raise ValueError(f"Unknown or ambiguous option {name!r}")
+            name = matches[0]
+        if name in by_name:
+            raise ValueError(f"Duplicate option {name!r}")
+        if not 0 <= guess.probability <= 100:  # includes NaN and infinities
+            raise ValueError(f"Invalid probability for option {name!r}")
+        by_name[name] = guess.probability
     for option in options:
-        value = by_key.get(option, by_key.get(_name_key(option)))
-        if value is None:
+        if option not in by_name:
             raise ValueError(f"The forecast gives no probability for option {option!r}")
-        values.append(max(float(value), 0.0))
+    values = [by_name[o] for o in options]
     if max(values) > 1.0:  # written as percentages
+        if any(0 < v < 1 for v in values):
+            raise ValueError("Ambiguous mix of fractions and percentages")
         values = [v / 100 for v in values]
     total = sum(values)
-    if abs(total - 1) > MAX_SUM_ERROR:
+    if abs(total - 1) > MAX_SUM_ERROR + 1e-12:
         raise ValueError(f"The forecast's probabilities sum to {total:.0%}, not 100%")
     if len(options) * MIN_OPTION_PROBABILITY >= 1:
         floored = [1 / len(options)] * len(options)

@@ -67,6 +67,9 @@ KEYS = (
     "METACULUS_CUP_ID",
     "PREDICTIONS_PER_REPORT",
     "RESEARCH_REPORTS",
+    "RESEARCH_STRATEGY",
+    "SUBMISSION_LOG",
+    "SUBMISSION_LOG_KEY",
     "GITHUB_STEP_SUMMARY",
     "PAY_WITH",
     "MISSED_DAYS",
@@ -1793,7 +1796,8 @@ def check_model_tags() -> None:
     marks = list(forecaster_pattern.finditer(summary))
     assert [m.group(1) for m in marks] == ["1", "2"], summary
     first = summary[marks[0].end() : marks[1].start()].strip()
-    assert first == f"34.0%\nModel: {opus}", first
+    assert first == f"34.0%\nModel: {opus}\nSetup: {main.setups.current().name}", first
+    assert scorecard.setup({"traces": [{"forecasters": [{"prediction": first}]}]}) == main.setups.current().name
     assert scorecard._MODEL.search(first).group(1) == opus
     assert "Model:" not in summary[marks[1].end() :].split("###")[0], summary
     assert "## Report 1 Summary" in summary and "### Research Summary" in summary, summary
@@ -2182,6 +2186,10 @@ def check_scorecard() -> None:
     # setups (setups.py): untagged runs are s1 whatever their time; tagged ones by the
     # scored run's time, s2 at the earliest
     assert scorecard.setup(q1) == "s2" and scorecard.setup(old) == "s1"
+    assert scorecard.setup({"forecast_time": "2026-10-05T00:00:00Z"}) == "s1"
+    assert scorecard.setup({"forecast_time": "2026-12-05T00:00:00Z"}) == "unknown"
+    late = {**q1, "spot_scoring_time": "2026-10-31T12:00:02Z"}
+    assert scorecard.setup(late) == "unknown" and not scorecard._same_run(late)
     assert scorecard.setup({**old, **run([{"prediction": "40.0%"}], at="2026-11-06T00:00:00Z")}) == "s1"
     for at, expected in (
         ("2026-11-01T13:17:36Z", "s2"), ("2026-11-01T13:17:37Z", "s3"), ("2026-11-04T17:03:40Z", "s3"),
@@ -2245,7 +2253,7 @@ def check_scorecard() -> None:
     # the dated list itself: in order, each from a later time, the first undated; the run
     # page names the setup live now
     import setups
-    times = [s.since for s in setups.SETUPS[1:]]
+    times = [s.since for s in setups.SETUPS[1:] if s.since is not None]
     assert setups.SETUPS[0].since is None and times == sorted(times) and len(set(times)) == len(times)
     assert [s.name for s in setups.SETUPS] == [f"s{i + 1}" for i in range(len(setups.SETUPS))]
     assert setups.COMPARED_FROM in setups.from_("s2") and setups.from_("s4")[0] == "s4"
@@ -2358,8 +2366,15 @@ def check_guards() -> None:
     # can't make a CDF fails only its own forecast (the CDF is built before aggregation)
     with env(ANTHROPIC_API_KEY="x"):
         bot = main.RcForecastBot(publish_reports_to_metaculus=False)
-    bot.get_llm = lambda name, kind="llm": FakeLlm()  # type: ignore[method-assign]
     parsed: list = []
+
+    def fixture_llm(name, kind="llm"):
+        rows = parsed[0]
+        if isinstance(rows[0], fg.OptionGuess):
+            return FakeLlm("\n".join(f"{o.option_name}: {100*o.probability:g}%" for o in rows))
+        return FakeLlm("\n".join(f"Percentile {100*p.percentile:g}: {p.value}" for p in rows))
+
+    bot.get_llm = fixture_llm  # type: ignore[method-assign]
 
     async def fake_parse(*args, **kwargs):
         return parsed[0]
@@ -2581,7 +2596,8 @@ def check_short_answers() -> None:
                "cut": without(0.6, 0.8, 0.9), "low": without(0.1)}  # fmt: skip
 
     async def fake_parse(text, *args, **kwargs):
-        return [Percentile(percentile=level, value=value) for level, value in answers[text].items()]
+        return [Percentile(percentile=float(level)/100, value=float(value))
+                for level, value in re.findall(r"Percentile (\d+): (\S+)", text)]
 
     async def research(question):
         return "notes"
@@ -2604,7 +2620,8 @@ def check_short_answers() -> None:
                 forecaster = FakeLlm(model="anthropic/claude-opus-5-5")
 
                 async def answer(prompt, system_prompt=None):
-                    return next(said)
+                    return "\n".join(f"Percentile {level*100:g}: {value}"
+                                     for level, value in answers[next(said)].items())
 
                 forecaster.invoke = answer  # type: ignore[method-assign]
                 return forecaster
@@ -3021,7 +3038,19 @@ def check_research_tools() -> None:
         assert "RESEARCH_TOOL_NOTE: ${{ vars.RESEARCH_TOOL_NOTE }}" in workflow
     for name in ("RESEARCH_WATCH_FILE", "actions/cache/restore", "actions/cache/save"):
         assert name in tournament and name not in test_bot and name not in cup, name
-    assert tournament.count("continue-on-error: true") == 2
+    # The two watch steps and the three encrypted log steps are best effort.
+    assert tournament.count("continue-on-error: true") == 5
+    review = (workflows / "review_bot.yaml").read_text(encoding="utf-8")
+    for workflow in (tournament, review):
+        assert "SUBMISSION_LOG: submissions.fernet" in workflow
+        assert "SUBMISSION_LOG_KEY: ${{ secrets.SUBMISSION_LOG_KEY }}" in workflow
+        assert "restore-keys: submissions-v1-" in workflow
+    assert "submissions-v1-${{ github.run_id }}-${{ github.run_attempt }}" in tournament
+    assert "steps.restore_submissions.outcome == 'success'" in tournament
+    assert "path: submissions.fernet.updated" in tournament
+    assert "RESEARCH_STRATEGY: ${{ vars.RESEARCH_STRATEGY }}" in tournament
+    assert "RESEARCH_STRATEGY: ${{ inputs.research_strategy }}" in test_bot
+    assert "SUBMISSION_LOG" not in test_bot + cup
     # the tournament runs are pinned to Rob's key (2026-11-23), so a Metaculus top-up can't
     # change the route unasked; the Test Bot chooses per run, and the Cup never had credits
     assert "          PAY_WITH: own-key\n" in tournament
@@ -3690,6 +3719,8 @@ def check_prompts() -> None:
     ):
         assert expected in prompts["binary"], (expected, prompts["binary"])
     assert "over-predict" not in prompts["binary"], prompts["binary"]
+    assert "already qualified" in prompts["binary"] and "become impossible" in prompts["binary"]
+    assert "not yet been satisfied" not in prompts["binary"]
     assert "if the favourite fails, the most likely way it happens" in prompts["mc"], prompts["mc"]
     assert "a thin or stale market is weak evidence" in prompts["mc"], prompts["mc"]
     # numeric and date: width by forecastability, not "set wide intervals"; traded prices
@@ -4386,8 +4417,7 @@ def _spend_metering() -> None:
 
 def _spend_stop_reason() -> None:
     """Every Spend line says why the model stopped writing, read from the reply the bot
-    already has: a forecaster's reply cut at the token cap ("length") is parsed like a whole
-    one, so the log is where it shows. Print only: the call is recorded as before."""
+    already has. A rejected answer still counts toward spend."""
 
     def reply(stop, tools=()):
         response = FakeResponse(cost=0.01)
@@ -4458,7 +4488,7 @@ def _spend_through_the_bot() -> None:
             )
         elif "superforecaster with an excellent calibration record" in prompt:
             kind, response = "forecast", reply(
-                "The base rate is low.\n\nProbability: 40%",
+                "The base rate is low.\n\nFinal answer: 40%",
                 cost=0.0,
                 is_byok=True,
                 cost_details={"upstream_inference_cost": 0.05},

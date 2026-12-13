@@ -27,6 +27,11 @@ on:
       extra:
         description: "Extra forecasters to try on your OpenRouter key, e.g. openrouter/openai/gpt-6.1-sol:2 (empty: EXTRA_FORECASTERS)"
         default: ""
+      research_strategy:
+        description: "Research path for the bot testing area"
+        type: choice
+        options: [control, targeted, split]
+        default: control
       research_tools:
         description: "Research tool setting to try on your key, e.g. basic:5 or filtered:4 (empty: RESEARCH_TOOLS)"
         default: ""
@@ -94,6 +99,7 @@ jobs:
           FORECASTER_MODEL: ${{ vars.FORECASTER_MODEL }}
           FORECASTER_EFFORT: ${{ vars.FORECASTER_EFFORT }}
           RESEARCH_WEB_FETCH: ${{ vars.RESEARCH_WEB_FETCH }}
+          RESEARCH_STRATEGY: ${{ inputs.research_strategy }}
           RESEARCH_TOOLS: ${{ vars.RESEARCH_TOOLS }}
           RESEARCH_TOOL_NOTE: ${{ vars.RESEARCH_TOOL_NOTE }}
           # A second model family, on Rob's own OpenRouter key (off unless both are set)

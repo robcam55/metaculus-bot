@@ -32,7 +32,7 @@ forecasts can show earlier is bias:
   routes (OpenRouter's and Anthropic's) count as one. Where other models forecast too,
   one row sets the posted aggregate against what the most common model's forecasts alone
   would have given (rule D), which is also the Claude-only reading of those questions.
-Read-only, standard library only: `python scorecard.py review.json`.
+Read-only, standard library only unless using an encrypted submission log: `python scorecard.py review.json`.
 """
 
 from __future__ import annotations
@@ -47,14 +47,16 @@ from datetime import datetime, timezone
 from typing import Any
 
 import setups as dated
+import submission_log
+import submission_scores
 
 BINS = ((0.0, 0.1), (0.1, 0.3), (0.3, 0.5), (0.5, 0.7), (0.7, 0.9), (0.9, 1.0001))
 # forecasting-tools prints values with str(round(v, 6)), so small ones come as "1e-05"
 _PERCENTILE = re.compile(r"([\d.]+)% chance of value below (-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)")
 # How Metaculus resolves an open-bound question whose outcome fell beyond its range
 _BEYOND = {"above_upper_bound": math.inf, "below_lower_bound": -math.inf}
-# The forecaster's model, on the last line of its summary entry (main.py, MODEL_LINE)
-_MODEL = re.compile(r"^Model: (\S+)\s*$", re.MULTILINE)
+# Each member has a model line. The first also identifies this checkout from s6 on.
+_MODEL = re.compile(r"^Model: (\S+)[ \t]*(?:\r?\nSetup: (s\d+))?\s*$", re.MULTILINE)
 _BINARY_PROBABILITY = re.compile(r"([\d.]+)%")
 _OPTION = re.compile(r"^- (.+): ([\d.]+)%\s*$", re.MULTILINE)
 # Kinds of question, by title; the first that matches wins. Status applies to yes/no
@@ -189,7 +191,8 @@ def _forecasters(q: dict) -> list[str]:
 
 def _time(value: Any) -> datetime | None:
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
     except ValueError:
         return None
 
@@ -201,31 +204,41 @@ def _same_run(q: dict) -> bool:
     trace = _scored_trace(q)
     forecast_at = _time(q.get("forecast_time"))
     run_at = _time(trace.get("run_time")) if trace else None
-    return bool(forecast_at and run_at and forecast_at <= run_at)
+    spot = _time(q.get("spot_scoring_time"))
+    return bool(forecast_at and run_at and forecast_at <= run_at and (not spot or run_at <= spot))
 
 
 def setup(q: dict) -> str:
-    """Which setup forecast it (setups.py): the one live when the scored run posted it,
-    and s1 for a comment without the "Model:" line that arrived with s2."""
-    tagged = any(_MODEL.search(text) for text in _forecasters(q))
+    """Prefer the explicit release tag. Earlier comments use the dated setup list."""
     trace = _scored_trace(q)
     at = _time(trace.get("run_time")) if trace else None
-    if at is not None and at.tzinfo is None:
-        at = at.replace(tzinfo=timezone.utc)
+    spot = _time(q.get("spot_scoring_time"))
+    if not trace:
+        # The first MiniBench round has no parseable member summaries, but
+        # its known submission times precede the introduction of model tags.
+        posted = _time(q.get("forecast_time"))
+        if posted and posted < dated.SETUPS[1].since and (not spot or posted <= spot):
+            return "s1"
+        return "unknown"
+    if spot and (not at or at > spot):
+        return "unknown"
+    tagged = False
+    for text in _forecasters(q):
+        if match := _MODEL.search(text):
+            tagged = True
+            if match[2] in dated.from_("s6"):
+                return match[2]
     return dated.setup_at(at, tagged).name
 
 
 def era(q: dict) -> str:
     """Before or under the 2026-10-30 rules, for the kinds table: per setup it would split
     a dozen questions a kind into rows of two or three."""
-    return f"{dated.RULES_FROM} on" if setup(q) in dated.from_(dated.RULES_FROM) else "s1"
+    name = setup(q)
+    return f"{dated.RULES_FROM} on" if name in dated.from_(dated.RULES_FROM) else name
 
 
-def _canonical(model: str) -> str:
-    """One name for one model on either route: openrouter/anthropic/claude-opus-5.5 and
-    anthropic/claude-opus-5-5 are both anthropic/claude-opus-5.5."""
-    model = model.removeprefix("openrouter/")
-    return re.sub(r"^(anthropic/claude-[a-z]+-\d+)-(\d+)$", r"\1.\2", model)
+_canonical = submission_log.canonical
 
 
 def _ranges(questions: list[dict]) -> list[tuple[float, list[tuple[float, float]]]]:
@@ -438,7 +451,9 @@ def rule_a(questions: list[dict]) -> list[str]:
 
 
 def setup_legend() -> list[str]:
-    return [f"- {dated.describe(s)}" for s in dated.SETUPS]
+    return [f"- {dated.describe(s)}" for s in dated.SETUPS] + [
+        "- unknown means no attributable pre-spot comment. The confirmed tables use the submission itself."
+    ]
 
 
 def kinds(questions: list[dict]) -> list[str]:
@@ -617,7 +632,7 @@ def members(questions: list[dict]) -> list[str]:
     return lines
 
 
-def scorecard(review: dict[str, Any]) -> list[str]:
+def scorecard(review: dict[str, Any], records: list[dict] | None = None) -> list[str]:
     questions = review.get("questions") or []
     return [
         "## Calibration scorecard",
@@ -627,11 +642,15 @@ def scorecard(review: dict[str, Any]) -> list[str]:
         "",
         *peer_scores(questions),
         "",
+        *submission_scores.report(questions, records or []),
+        "",
+        "### Historical measures",
+        "",
         "**Binary**",
         "",
         *binary_calibration(questions),
         "",
-        "**Numeric and discrete**",
+        "**Numeric and discrete** (individual ranges from comments, a legacy proxy)",
         "",
         *numeric_coverage(questions),
         "",
@@ -639,7 +658,7 @@ def scorecard(review: dict[str, Any]) -> list[str]:
         "",
         *multiple_choice(questions),
         "",
-        "**By setup** (dated in setups.py; JUDGING.md says which rows judge which change)",
+        "**By setup** (see setups.py and JUDGING.md for attribution and decision rules)",
         "",
         *setup_legend(),
         "",
@@ -654,6 +673,8 @@ def scorecard(review: dict[str, Any]) -> list[str]:
         *binary_by_setup(questions),
         "",
         "Rule C, number-question width: one outcome per question.",
+        "This legacy rule averages reported percentiles and omits out-of-bounds outcomes. "
+        "Use Confirmed submissions above for the actual distribution.",
         "",
         *coverage_by_setup(questions),
         "",
@@ -661,7 +682,7 @@ def scorecard(review: dict[str, Any]) -> list[str]:
         "",
         *kinds(questions),
         "",
-        "**Members and models** (paired on the same questions; positive means the first did better)",
+        "**Members and models** (legacy categorical comparison from comments, paired on the same questions)",
         "",
         *members(questions),
     ]
@@ -671,6 +692,14 @@ if __name__ == "__main__":
     # Never fails the review: a scorecard problem must not hide bot-review's own summary
     try:
         with open(sys.argv[1] if len(sys.argv) > 1 else "review.json", encoding="utf-8") as f:
-            print("\n".join(scorecard(json.load(f))))
+            review = json.load(f)
+        try:
+            records, skipped = submission_log.load()
+            if skipped:
+                print(f"Skipped {skipped} unreadable submission records. Check the log key and version.\n")
+        except Exception as exc:
+            records = []
+            print(f"Submission log unavailable ({type(exc).__name__}).\n")
+        print("\n".join(scorecard(review, records)))
     except Exception as e:
         print(f"Calibration scorecard unavailable ({type(e).__name__}: {e}).")

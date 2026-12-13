@@ -37,5 +37,7 @@ jobs:
         run: poetry run python -c "import importlib.metadata as m; print('litellm', m.version('litellm'))"
       - name: Bot checks
         run: poetry run python tests/check_rc_bot.py
+      - name: Forecast validation, research and scoring checks
+        run: poetry run python -m unittest discover -s tests -p "test_*.py"
       - name: Trigger checks
         run: node trigger/test.mjs

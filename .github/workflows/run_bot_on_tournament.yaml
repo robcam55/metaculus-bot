@@ -69,6 +69,14 @@ jobs:
           path: research_watch.json
           key: research-watch-${{ github.run_id }}
           restore-keys: research-watch-
+      - name: Restore encrypted submissions
+        id: restore_submissions
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: submissions.fernet
+          key: submissions-reader-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: submissions-v1-
       - name: Run bot
         run: |
           poetry run python main.py
@@ -86,6 +94,9 @@ jobs:
           # is a pull request that changes this line (README, "Why it's built this way")
           PAY_WITH: own-key
           GITHUB_TOKEN: ${{ github.token }} # opens the alert issues; nothing else
+          SUBMISSION_LOG: submissions.fernet
+          SUBMISSION_LOG_KEY: ${{ secrets.SUBMISSION_LOG_KEY }}
+          RESEARCH_STRATEGY: ${{ vars.RESEARCH_STRATEGY }}
           RESEARCH_WATCH_FILE: research_watch.json
           ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
           ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
@@ -115,3 +126,18 @@ jobs:
         with:
           path: research_watch.json
           key: research-watch-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save encrypted submissions
+        if: always() && steps.restore_submissions.outcome == 'success' && hashFiles('submissions.fernet.updated') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: submissions.fernet
+          key: submissions-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Keep this run's encrypted submissions for recovery
+        if: always() && hashFiles('submissions.fernet.updated') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        continue-on-error: true
+        with:
+          name: submissions-${{ github.run_id }}-${{ github.run_attempt }}
+          path: submissions.fernet.updated
+          retention-days: 90

@@ -175,3 +175,7 @@ cython_debug/
 # Wrangler (the Cloudflare trigger in trigger/)
 .wrangler/
 node_modules/
+
+# Local and workflow submission records
+submissions.fernet
+submissions.fernet.updated
