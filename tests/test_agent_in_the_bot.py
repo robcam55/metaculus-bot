@@ -29,7 +29,7 @@ import budget
 import spend
 import submission_log
 from fake_anthropic import FakeAnthropic, error, fetch, reply, search, text
-from forecasting_tools import BinaryQuestion, MultipleChoiceQuestion, NumericQuestion
+from forecasting_tools import BinaryQuestion, DateQuestion, MultipleChoiceQuestion, NumericQuestion
 from forecasting_tools.ai_models import general_llm
 
 ADDRESS = "https://www.metaculus.com/questions/77/"
@@ -261,13 +261,27 @@ class WholeQuestions(unittest.TestCase):
     def test_a_dry_run_on_a_closed_question(self):
         """The Test Bot's "closed" input: the whole question is worked through, with nothing
         posted or logged, and nothing it is told says that forecasting on it is over."""
+        waits, over = [], af.Run.over
+
+        async def waited(run, patience=None):
+            waits.append(patience)
+            await over(run, patience)
+
         slow = reply(*fetch(1), text("Probability: 90%"), stall=(2, 0.3))
-        results, posts, (run,), records = self.ask(question(closes_in=timedelta(days=-2)), slow, publish=False)
+        with mock.patch.object(af.Run, "over", waited):
+            results, posts, (run,), records = self.ask(question(closes_in=timedelta(days=-2)), slow, publish=False)
+        self.assertEqual(waits, [None, 0])  # as long as it needs, then nothing left to stop
         self.assertAlmostEqual(results[0].prediction, 0.65)
         self.assertEqual((posts, records, run.value, run.blended), ([], [], 0.9, True))
         told = self.fake.requests[0]["messages"][0]["content"]
         self.assertTrue(told.startswith("Today is 20"), told)
         self.assertNotIn("closes", told)
+
+    def test_the_types_take_turns(self):
+        kinds = ["binary"] * 4 + ["multiple_choice"] * 2 + ["numeric"]
+        questions = [question(kind, number) for number, kind in enumerate(kinds)]
+        for limit, picked in ((3, [0, 4, 6]), (6, [0, 4, 6, 1, 5, 2]), (20, [0, 4, 6, 1, 5, 2, 3])):
+            self.assertEqual([q.id_of_question for q in main.each_type_in_turn(questions, limit)], picked)
 
     def test_a_question_that_fails_stops_it(self):
         started = time.monotonic()
@@ -285,6 +299,9 @@ class WholeQuestions(unittest.TestCase):
         with mock.patch.object(af, "STARTED", time.monotonic() - af.LAST_START_S - 1):
             _, _, (run,), records = self.ask(question(), reply(text("x")), panel_fails=True)
         self.assertEqual((run.requests, records), (0, []))
+        # Nor does one that Anthropic turned away: the next run can try again for nothing
+        _, _, (run,), records = self.ask(question(), *[error(529, "overloaded_error", "x")] * 2, panel_fails=True)
+        self.assertEqual((run.requests, run.cost, records), (2, 0, []))
 
     def test_a_question_that_keeps_failing(self):
         """After two such tries the panel's forecast goes alone, and the log says why."""
@@ -316,6 +333,10 @@ class WholeQuestions(unittest.TestCase):
         posted = {body[0]["question"]: body[0]["probability_yes"] for body in self.forecasts(posts)}
         self.assertEqual({k: round(v, 6) for k, v in posted.items()}, {1: 0.3, 2: 0.4, 3: 0.5})
 
+    def test_a_log_that_cannot_be_read(self):
+        with mock.patch.object(submission_log, "load", side_effect=OSError("no such disk")):
+            self.assertEqual(main.agent_tries(), {})  # every question counts as new
+
     def test_a_line_cut_off_in_the_log(self):
         """A run killed while it wrote leaves half a line. The next one starts on a line of its own."""
         path = self.folder / "cut off"
@@ -334,6 +355,23 @@ class WholeQuestions(unittest.TestCase):
         self.assertEqual([(c.question, c.model) for c in own], [(ADDRESS, "anthropic/claude-opus-5-5")])
         page = "\n".join(spend.breakdown("FutureEval", self.ledger))
         self.assertIn("| Second forecaster |", page)
+
+    def test_a_kind_of_question_it_does_not_take(self):
+        asked = DateQuestion(
+            question_text="When?", page_url=ADDRESS, id_of_question=1, lower_bound=datetime(2026, 1, 1), upper_bound=datetime(2027, 1, 1),
+            open_lower_bound=True, open_upper_bound=True,
+        )  # fmt: skip
+        agent = af.Agent()
+        with mock.patch.dict(os.environ, ANTHROPIC_API_KEY="sk-fake"), self.assertLogs(level="INFO") as logs:
+            main.make_bot("anthropic", budget.TIERS["opus-3"], publish=False, agent=agent)._start_agent(asked, None)
+        self.assertEqual(agent.runs, [])
+        self.assertIn("INFO:main:Second forecaster: not for a question of this kind", "\n".join(logs.output))
+
+    def test_the_log_says_which_kind_it_was(self):
+        """The readings of JUDGING.md's rule J must not mix the two."""
+        for pages_from_code in (False, True):
+            run = af.Agent(pages_from_code, tried=af.tries([{"agent_for": 1}] * 2)).start(question(), "told")
+            self.assertEqual(run.record()["pages_from_code"], pages_from_code)
 
     def test_trouble_before_it_starts(self):
         _, alone, _, _ = self.ask(question())

@@ -520,6 +520,8 @@ def run_main(
 
         async def get_questions_matching_filter(self, wanted):
             (tournament_id,), (status,) = wanted.allowed_tournaments, wanted.allowed_statuses
+            assert wanted.group_question_mode == "unpack_subquestions", "the parts of a group would be left out"
+            assert set(wanted.allowed_types) == {"binary", "multiple_choice", "numeric", "discrete"}, wanted.allowed_types
             return list(questions.get((status, tournament_id), []))
 
     async def fake_forecast(bot, qs, return_exceptions=False):
@@ -2185,23 +2187,24 @@ def check_second_forecaster() -> None:
         "AGENT_MODE=off": dict(AGENT_MODE="off", SUBMISSION_LOG=log("off")),
         "test inputs outside the Test Bot": dict(TRIAL_AGENT="blend", TRIAL_CLOSED="true"),
     }
-    for case, values in nothing.items():
-        passes, summary, warnings = run(**values)
-        assert passes == [None, None] and published == [True, True] and warnings == [], (case, passes, warnings)
-        assert "second forecaster" not in summary, (case, summary)
-        assert [c[2] for c in taken] == [["2"], ["1"]], (case, taken)
     warned = {  # off with a warning, and the run goes on
         "a typo": (dict(AGENT_MODE="blnd"), "AGENT_MODE must be one of off, blend"),
         "no setup counts it": (dict(AGENT_MODE="blend:both"), "the newest setup in setups.py doesn't have agent=True"),
         "Metaculus's credits": (dict(AGENT_MODE="blend", PAY_WITH="credits"), "only on your own Anthropic key"),
     }
-    for case, (values, why) in warned.items():
-        passes, summary, warnings = run(SUBMISSION_LOG=log("warned"), **values)
-        assert passes == [None, None] and len(warnings) == 1, (case, passes, warnings)
-        assert why in warnings[0] and why in summary, (case, warnings, summary)
-
     real_setups = setups.SETUPS
     try:
+        # These hold whatever the newest setup says, also once one counts the blend
+        setups.SETUPS = (*real_setups, setups.Setup("s98", None, "x"))
+        for case, values in nothing.items():
+            passes, summary, warnings = run(**values)
+            assert passes == [None, None] and published == [True, True] and warnings == [], (case, passes, warnings)
+            assert "second forecaster" not in summary, (case, summary)
+            assert [c[2] for c in taken] == [["2"], ["1"]], (case, taken)
+        for case, (values, why) in warned.items():
+            passes, summary, warnings = run(SUBMISSION_LOG=log("warned"), **values)
+            assert passes == [None, None] and len(warnings) == 1, (case, passes, warnings)
+            assert why in warnings[0] and why in summary, (case, warnings, summary)
         setups.SETUPS = (*real_setups, setups.Setup("s99", None, "x", agent=True))
         # both passes get it, with one list of its runs and the tries the log remembers
         passes, summary, warnings = run(AGENT_MODE="blend:both", SUBMISSION_LOG=log("counts", 2))
@@ -2216,8 +2219,16 @@ def check_second_forecaster() -> None:
             assert [a.tried for a in passes] == [{}, {}] and warnings == [], (values, passes, warnings)
         assert passes[0].tools == agent_forecaster.tools(False)
         # never in the Cup, and the Test Bot takes only its own input
-        assert run("metaculus_cup", AGENT_MODE="blend")[0] == [None]
-        assert run("test_questions", AGENT_MODE="blend")[0] == [None]
+        for mode in ("metaculus_cup", "test_questions"):
+            for wanted in ("blend", "off"):
+                passes, _, warnings = run(mode, AGENT_MODE=wanted)
+                assert passes == [None] and warnings == [], (mode, wanted, passes, warnings)
+        # off while the setup counts it: the panel alone, and the page says so
+        for wanted in ("", "off"):
+            passes, summary, warnings = run(AGENT_MODE=wanted)
+            assert passes == [None, None] and published == [True, True] and len(warnings) == 1, (wanted, passes, warnings)
+            why = "AGENT_MODE is empty or off, but the newest setup in setups.py has agent=True"
+            assert why in warnings[0] and why in summary, (wanted, warnings, summary)
 
         # three in a row without it: one issue, from a run that set it to work
         def told_rob() -> int:
@@ -2240,10 +2251,10 @@ def check_second_forecaster() -> None:
     assert "### The second forecaster" in summary and "dry run" not in summary, summary
     passes, summary, _ = run("test_questions", TRIAL_AGENT="off", TRIAL_CLOSED="false")
     assert passes == [None] and "On trial" not in summary and taken[0][2] == ["4"], (passes, summary)
-    # on closed questions, one of each type first and then the latest closed, it posts nothing
+    # on closed questions, each type in turn and the latest closed first, it posts nothing
     passes, summary, _ = run("test_questions", asked=True, TRIAL_AGENT="blend", TRIAL_CLOSED="true", TEST_QUESTIONS="3")
     assert passes[0] is not None and published == [False] and taken[0][2] == ["8", "5", "7"], (published, taken)
-    line = "- Closed questions of FutureEval and MiniBench: 3 of the 4 that haven't resolved, latest closed first. Nothing is posted."
+    line = "- Closed questions of FutureEval and MiniBench: 3 of the 4 that haven't resolved, each type in turn, latest closed first. Nothing is posted."
     assert line in summary and "This was a dry run, so nothing was posted." in summary, summary
     # a table that can't be made doesn't stop the rest of the run page
     real_page = agent_forecaster.page

@@ -21,8 +21,9 @@ class Setup:
     since: datetime | None  # UTC for date-based entries, None for s1 and explicit tags
     change: str
     # Whether the second forecaster's blend counts under this setup (agent_forecaster.py).
-    # AGENT_MODE=blend alone changes no tournament forecast: it takes a new entry here too
-    agent: bool = False
+    # AGENT_MODE=blend alone changes no tournament forecast: it takes a new entry here too.
+    # After one that says True, every later entry says True, or False to end the blend
+    agent: bool | None = None
 
 
 SETUPS = (

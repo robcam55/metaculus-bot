@@ -1350,10 +1350,11 @@ class RcForecastBot(ForecastBot):
         try:
             if self.agent is None or question_id(question) in self._agent_runs:
                 return
+            if not agent_forecaster.asks(question):
+                logger.info(f"Second forecaster: not for a question of this kind ({question.page_url})")
+                return
             told = agent_forecaster.brief(question, timeline(question), headlines)
-            run = self.agent.start(question, told)
-            if run is not None:
-                self._agent_runs[question_id(question)] = run
+            self._agent_runs[question_id(question)] = self.agent.start(question, told)
         except Exception as e:
             logger.warning(f"Second forecaster not started for {question.page_url} ({type(e).__name__})")
 
@@ -1383,16 +1384,16 @@ class RcForecastBot(ForecastBot):
         return forecast
 
     async def _settle_agent(self, question: MetaculusQuestion, trace: submission_log.Trace | None) -> None:
-        """Once a question is over, no work of the second forecaster's on it may go on. If it
-        had begun and nothing was posted, the private log says so, and a question that fails in
-        every run isn't paid for every time (agent_forecaster.MAX_TRIES). Never raises, so it
-        can't turn a posted question into a failed one."""
+        """Once a question is over, no work of the second forecaster's on it may go on. If that
+        work cost something and nothing was posted, the private log says so, and a question that
+        fails in every run isn't paid for every time (agent_forecaster.MAX_TRIES). Never raises,
+        so it can't turn a posted question into a failed one."""
         run = self._agent_runs.pop(question_id(question), None)
         if run is None:
             return
         try:
             await run.over(0)  # nothing to one that _blend has waited for
-            if trace is not None and trace.confirmed is None and run.requests:
+            if trace is not None and trace.confirmed is None and run.cost:
                 trace.save_try(run.record())
         except Exception as e:
             logger.warning(f"Second forecaster not recorded for {question.page_url} ({type(e).__name__})")
@@ -2182,28 +2183,29 @@ def soonest_closing(
     return ordered if limit is None else ordered[: max(limit, 0)]
 
 
-def one_of_each_type(
-    questions: list[MetaculusQuestion], limit: int
-) -> list[MetaculusQuestion]:
-    """Up to `limit` questions, covering as many question types as possible."""
-    firsts: list[MetaculusQuestion] = []
-    rest: list[MetaculusQuestion] = []
-    seen: set[type] = set()
+def each_type_in_turn(questions: list[MetaculusQuestion], limit: int) -> list[MetaculusQuestion]:
+    """Up to `limit` questions, the first of each type, then the second of each, and so on. So
+    three cover three types, and twenty aren't nearly all of the type that closed last."""
+    before: Counter = Counter()
+    turns = []
     for question in questions:
-        (rest if type(question) in seen else firsts).append(question)
-        seen.add(type(question))
-    return (firsts + rest)[:limit]
+        turns.append((before[type(question)], question))
+        before[type(question)] += 1
+    return [question for _, question in sorted(turns, key=lambda turn: turn[0])][:limit]
 
 
 def closed_questions(client: MetaculusClient, *tournaments: int | str) -> list[MetaculusQuestion]:
     """The tournaments' questions that have closed and not yet resolved, latest closed first: up
     to 100 posts from each. What the Test Bot tries a change on when the bot testing area isn't
-    enough. Metaculus asks bot makers not to test on open or upcoming questions (README)."""
+    enough. Metaculus asks bot makers not to test on open or upcoming questions (README). No
+    conditional questions, because the parts of a closed one can still be open, and no date
+    ones, because the second forecaster doesn't take them."""
     now = datetime.now(timezone.utc)
     found: list[MetaculusQuestion] = []
     for tournament in tournaments:
         wanted = ApiFilter(
             allowed_tournaments=[tournament],
+            allowed_types=["binary", "multiple_choice", "numeric", "discrete"],
             allowed_statuses=["closed"],
             group_question_mode="unpack_subquestions",
         )
@@ -2291,8 +2293,10 @@ def second_forecaster(run_mode: str, trial: str, route: str | None) -> agent_for
     """What the second forecaster does this run. AGENT_MODE turns it on for the tournaments and
     the Test Bot's input for one test run; the Metaculus Cup never has it."""
     testing = run_mode == "test_questions"
-    wanted = trial if testing else os.getenv("AGENT_MODE", "") if run_mode == "tournament" else ""
-    return agent_forecaster.choose(wanted, testing=testing, route=route, counts=setups.current().agent)
+    if not testing and run_mode != "tournament":
+        return agent_forecaster.Choice("off")
+    wanted = trial if testing else os.getenv("AGENT_MODE", "")
+    return agent_forecaster.choose(wanted, testing=testing, route=route, counts=bool(setups.current().agent))
 
 
 def agent_tries() -> Counter:
@@ -2910,10 +2914,10 @@ def main() -> None:
                 if closed
                 else client.get_all_open_questions_from_tournament("bot-testing-area")
             )
-            questions = one_of_each_type(testing, _env_int("TEST_QUESTIONS", 3))
+            questions = each_type_in_turn(testing, _env_int("TEST_QUESTIONS", 3))
             passes.append(
                 f"- Closed questions of FutureEval and MiniBench: {len(questions)} of the {len(testing)}"
-                " that haven't resolved, latest closed first. Nothing is posted."
+                " that haven't resolved, each type in turn, latest closed first. Nothing is posted."
                 if closed
                 else describe_pass(area, area, len(testing), len(questions))
             )

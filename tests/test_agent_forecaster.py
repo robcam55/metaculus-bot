@@ -97,6 +97,7 @@ class Conversation(unittest.TestCase):
         for body in fake.requests:  # what must not change between requests, for the cache and the thinking checks
             self.assertEqual({k: v for k, v in body.items() if k not in ("messages", "container")},
                              {k: v for k, v in one.items() if k != "messages"})
+        self.assertEqual((one["system"], one["tools"]), (af.instructions(False), af.tools(False)))
         self.assertEqual(one["model"], "claude-opus-5-5")
         self.assertEqual(one["output_config"], {"effort": "high"})
         self.assertNotIn("thinking", one)
@@ -189,19 +190,39 @@ class Conversation(unittest.TestCase):
         for changed in ("Probability: ~97%", "Final probability: 97%", "Probability: 97%\nThis replaces my 8%."):
             run, fake, _ = self.go(first, reply(*page, text(changed)), reply(text("Probability: 97%")))
             self.assertEqual((run.value, run.reminders, run.status), (0.97, ["no page", "unreadable"], "answered"), changed)
-        run, fake, _ = self.go(first, reply(*page, text("Probability: ~97%")), reply(text("Around 97%.")))
-        self.assertEqual((run.value, run.status, len(fake.requests)), (0.08, "answered", 3))
+        # However it goes on, the first one isn't posted under a report that says something else
+        changed, dear = reply(*page, text("Probability: ~97%")), {"output_tokens": 160_000}
+        run, fake, _ = self.go(first, changed, reply(text("Around 97%.")))
+        self.assertEqual((run.value, run.status, len(fake.requests)), (None, "unreadable answer", 3))
+        run, fake, _ = self.go(reply(*search(1), text("?")), first, changed)
+        self.assertEqual((run.value, run.status, run.reminders), (None, "unreadable answer", ["unreadable", "no page"]))
+        run, fake, _ = self.go(first, changed, reply(stop="refusal"))
+        self.assertEqual((run.value, run.status), (None, "reply ended early (refusal)"))
+        run, fake, _ = self.go(first, reply(*page, text("Probability: ~97%"), usage=dear), reply(text("Probability: 97%")))
+        self.assertEqual((run.value, run.status), (0.97, "answered"))  # in its one last request
+        # Words without a number take nothing back
+        run, fake, _ = self.go(first, reply(*page, text("The page adds nothing.")))
+        self.assertEqual((run.value, run.status, len(fake.requests)), (0.08, "answered", 2))
 
     def test_a_report_cannot_command_the_workflow(self):
         words = "From a page:\n  ::error title=x::gone\n##[group]y\n\n"
-        for last in ("Probability: 35%", "?"):
-            with self.assertLogs(level="INFO") as logs:
-                run, _, _ = self.go(reply(*fetch(1), text(words + last)), reply(text(words + "Probability: 35%")))
+        looked = [*search(1, "x ##[group]y"), *fetch(1, "https://source.example/##[error]z")]
+        for last in ("Probability: 35%", "?", "Probability: ##[error]35%"):
+            traced = mock.patch.dict(os.environ, {spend.TRACE_VARIABLE: "true"})
+            with traced, self.assertLogs(level="INFO") as logs:
+                run, _, _ = self.go(reply(*looked, text(words + last)), reply(text(words + "Probability: 35%")))
             self.assertEqual(run.value, 0.35)
             self.assertIn("\n  ::error", run.text)  # the comment has it as written
             said = "\n".join(logs.output)
             self.assertIn("gone", said)
             self.assertNotRegex(said, r"(?m)^\s*::|##\[")
+        # Nor can the reason an answer can't be read, which quotes it
+        numbers = "\n".join(f"Percentile {level}: ##[error]{level}" for level in af.LEVELS)
+        with self.assertLogs(level="INFO") as logs:
+            run, _, _ = self.go(reply(*fetch(1), text(numbers)), reply(text("?")), question=numeric())
+        self.assertEqual((run.value, run.reminders), (None, ["unreadable"]))
+        self.assertIn("not a plain number", "\n".join(logs.output))
+        self.assertNotIn("##[", "\n".join(logs.output))
 
     def test_text_around_a_thought(self):
         """Two paragraphs with a thought between them don't run into one line."""
@@ -217,6 +238,13 @@ class Conversation(unittest.TestCase):
         sent = fake.requests[-1]["messages"]
         self.assertEqual([m["role"] for m in sent], ["user", "assistant", "user", "user"])
         self.assertEqual([b["type"] for b in sent[1]["content"]], ["server_tool_use", "web_fetch_tool_result", "tool_use"])
+
+    def test_an_answer_in_pieces(self):
+        """Cited text comes in pieces, and a blank one can be all that parts two lines."""
+        pieces = [text("The table says "), text("41.2 on December 16."), text("\n\n"), text("Probability: 63%")]
+        run, fake, _ = self.go(reply(*fetch(1), thinking(), *pieces))
+        self.assertEqual((run.value, len(fake.requests)), (0.63, 1))
+        self.assertEqual(run.text, "The table says 41.2 on December 16.\n\nProbability: 63%")
 
     def test_replies_that_end_early(self):
         for stop in ("max_tokens", "refusal", "model_context_window_exceeded", "stop_sequence", "something_new"):
@@ -454,6 +482,7 @@ class Brief(unittest.TestCase):
             self.assertNotRegex(told, r"<the \w+>")
             self.assertIn(f"at most {af.MAX_SEARCHES} searches and {af.MAX_PAGES} pages", told)
             self.assertIn("made on Metaculus or by another forecasting bot", told)
+            self.assertIn("except Wikipedia's: those are copies", told)
 
     def test_which_questions(self):
         self.assertTrue(af.asks(binary()))
@@ -468,6 +497,16 @@ class Brief(unittest.TestCase):
 
 
 RISING = (20, 24, 30, 34, 38, 41, 44, 48, 53, 60, 66)
+
+
+class Prices(unittest.TestCase):
+    def test_cached_tokens_when_litellm_has_no_price_for_them(self):
+        import litellm
+
+        prices = {"input_cost_per_token": 4e-6, "output_cost_per_token": 20e-6}
+        with mock.patch.dict(litellm.model_cost, {"claude-opus-5-5": prices, "claude-sonnet-5": prices}):
+            for model, cost in (("claude-opus-5-5", 0.20), ("claude-sonnet-5", 0.40)):
+                self.assertAlmostEqual(spend._anthropic_tokens(f"anthropic/{model}", 10**6, 0, 10**6, 0), cost)
 
 
 class Reading(unittest.TestCase):
@@ -685,7 +724,11 @@ class Choosing(unittest.TestCase):
 
     def test_every_doubt_is_off(self):
         for wanted in ("", "off", " OFF "):
-            self.assertEqual(self.mode(wanted), af.Choice("off"))
+            self.assertEqual(self.mode(wanted, counts=False), af.Choice("off"))
+            self.assertEqual(self.mode(wanted, testing=True), af.Choice("off"))
+            choice = self.mode(wanted)  # the setup says it counts, so the run page must say it doesn't
+            self.assertEqual(choice.mode, "off")
+            self.assertIn("AGENT_MODE is empty or off, but the newest setup in setups.py has agent=True", choice.note)
         for wanted in ("on", "true", "silent", "blnd", "blend:all", "blend:50", "1"):
             choice = self.mode(wanted)
             self.assertEqual(choice.mode, "off", wanted)
@@ -702,11 +745,11 @@ class Choosing(unittest.TestCase):
         self.assertIn("the newest setup in setups.py doesn't have agent=True", choice.note)
         self.assertEqual(self.mode("blend", counts=False, testing=True), af.Choice("blend"))
 
-    def test_a_later_setup_keeps_the_blend(self):
+    def test_a_later_setup_says_whether_the_blend_goes_on(self):
         """Only the last setup counts. One added for another change has to repeat agent=True, or
-        the blend quietly stops. If stopping it is the point, change this test."""
-        counted = [setup.agent for setup in setups.SETUPS]
-        self.assertEqual(counted, sorted(counted))
+        the blend would quietly stop. agent=False ends it on purpose."""
+        said = [setup.agent for setup in setups.SETUPS]
+        self.assertNotIn(None, said[said.index(True):] if True in said else [])
 
     def test_counting_tries(self):
         work = {"status": "answered", "cost": 0.7}
@@ -753,7 +796,9 @@ class RunPage(unittest.TestCase):
         good.blended = True
         page = "\n".join(af.page([good, late], True))
         self.assertIn("- 1 of 2 gave a forecast. 1 went into the average. $0.70 in all", page)
-        self.assertIn("or the panel's alone where it gave none in time.\n", page)
+        self.assertIn("or the panel's alone where it gave none in time.\n- It ran as `blend`.\n", page)
+        both = af.Run("https://www.metaculus.com/questions/80/", pages_from_code=True)
+        self.assertIn("\n- It ran as `blend:both`: its code could open pages too.\n", "\n".join(af.page([both], True)))
         self.assertIn("gave none in time. This was a dry run, so nothing was posted.\n", "\n".join(af.page([good, late], False)))
         numbers = af.read(answer(RISING, 1, 2), numeric())
         self.assertRegex(af.short(numbers), r"^2\d\.\d+ / 4\d\.?\d* / 6\d\.\d+$")
@@ -773,7 +818,7 @@ class Documents(unittest.TestCase):
         at_once = {4: "Four"}[af.AT_ONCE]
         for said in (
             f"{af.MAX_SEARCHES} searches, {af.MAX_PAGES} pages of up to {af.PAGE_TOKENS:,} tokens each",
-            f"{af.MAX_LINKS} addresses it worked out itself", f"After ${af.COST_LIMIT:.2f} it gets one last request",
+            f"{af.MAX_LINKS} addresses it worked out itself", f"Once a question has cost ${af.COST_LIMIT:.2f} it gets one last request",
             f"cut off after {af.TIME_LIMIT_S // 60} minutes", f"{at_once} questions run at once",
             f"none starts later than {af.LAST_START_S // 60} minutes into a run", f"after {af.MAX_TRIES} such tries",
             f"once {af.QUIET_AFTER} questions in a row",

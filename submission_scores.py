@@ -214,7 +214,7 @@ def _split_differences(scores: dict) -> list[str]:
 
 
 def _second_forecaster(pairs: dict) -> list[str]:
-    """What the second forecaster (agent_forecaster.py) would have added, question by question."""
+    """What the second forecaster (agent_forecaster.py) added, question by question."""
     if not pairs:
         return []
     lines = [

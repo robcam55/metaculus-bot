@@ -19,8 +19,8 @@ Nothing that goes wrong in here may cost the bot a forecast: `Agent.start` hands
 fills in as the work goes, its errors end up in the Run's status, and without a forecast the
 panel's stands alone.
 
-The logs are public. They get tool names, search words, addresses, counts and the final answer,
-never a page's text.
+The logs are public. They get its search words, the addresses it opened, counts, and its reports
+and answers, never a page's text.
 """
 
 from __future__ import annotations
@@ -170,6 +170,8 @@ download with other dates, an API query or the next page of a list, give it to o
 and then fetch it.
 - A long page is cut at its end. Ask for a shorter period or a later page rather than the same \
 page again.
+- Pages come live, except Wikipedia's: those are copies, often three to five days old. Check \
+anything that may have changed since at its source.
 - A PDF comes whole, and a long one costs more than all your other pages together. Open only \
 short ones, and prefer a web page or data file with the same figure.
 - too_many_requests means the tool is busy, not that your pages are used up. Go on with \
@@ -256,6 +258,13 @@ def choose(wanted: str, *, testing: bool, route: str | None, counts: bool) -> Ch
         mode, pages_from_code = setting(wanted)
     except ValueError as e:
         return Choice("off", note=f"The second forecaster is off: {e}.")
+    if mode == "off" and counts and not testing:
+        # The setup's words go with every forecast, and nothing else would say they aren't true
+        return Choice(
+            "off",
+            note="The second forecaster is off, so every forecast is the panel's alone: AGENT_MODE"
+            " is empty or off, but the newest setup in setups.py has agent=True.",
+        )
     if mode == "off":
         return Choice("off")
     if route != "anthropic":
@@ -644,6 +653,7 @@ class Run:
     text: str = ""  # the report and answer it was read from
     panel: Any = None  # the panel's forecast, for the run page
     blended: bool = False  # whether the posted forecast is the average of the two
+    pages_from_code: bool = False  # whether its code could open pages (":both")
     seconds: float = 0.0
     cost: float = 0.0
     cost_is_rough: bool = False  # a request was cut off before its final count arrived
@@ -696,6 +706,7 @@ class Run:
         """What the private log keeps about the run, apart from the forecast itself."""
         return {
             "label": LABEL,
+            "pages_from_code": self.pages_from_code,
             "status": self.status,
             "seconds": round(self.seconds, 1),
             "cost": round(self.cost, 4),
@@ -838,6 +849,7 @@ class Agent:
         tried: Counter | None = None,
         client: Any = None,
     ) -> None:
+        self.pages_from_code = pages_from_code
         self.tools = tools(pages_from_code)
         self.instructions = instructions(pages_from_code)
         self.runs = runs if runs is not None else []  # every question's, for the run page
@@ -846,12 +858,9 @@ class Agent:
         self._client = client  # a function that makes one; tests pass their own
         self._slots = asyncio.Semaphore(AT_ONCE)
 
-    def start(self, question: MetaculusQuestion, told: str) -> Run | None:
-        """Sets to work on a question without waiting for it. None when it isn't one of this
-        forecaster's kinds."""
-        if not asks(question):
-            return None
-        run = Run(question.page_url or question.question_text)
+    def start(self, question: MetaculusQuestion, told: str) -> Run:
+        """Sets to work on a question (one that it `asks`) without waiting for it."""
+        run = Run(question.page_url or question.question_text, pages_from_code=self.pages_from_code)
         self.runs.append(run)
         if self.tried[question.id_of_question] >= MAX_TRIES:
             run.status = f"not started: the question has failed {MAX_TRIES} times after its work"
@@ -953,7 +962,8 @@ class Agent:
                 if stop not in ("tool_use", "pause_turn", "end_turn"):
                     raise Stopped(f"reply ended early ({stop})")
                 # A text block of nothing but blanks can be refused when it is sent back, and
-                # Anthropic's checks on a conversation don't count them
+                # Anthropic's checks on a conversation don't count them. The answer is still read
+                # from the whole reply: there a blank can be all that parts two of its lines
                 content = [b for b in reply.content if b.type != "text" or b.text.strip()]
                 if not content:
                     # It happens after tool results. Anthropic's advice is a new message
@@ -975,7 +985,7 @@ class Agent:
                         raise Stopped("a tool call without a tool")
                     messages.append({"role": "user", "content": results})
                     continue
-                note = self._read(question, _answer(content), run, name)
+                note = self._read(question, _answer(reply.content), run, name)
                 if note is None:
                     return
                 messages.append({"role": "user", "content": note})
@@ -991,10 +1001,12 @@ class Agent:
             value = read(text, question)
         except ValueError as e:
             problem = " ".join(str(e).split())[:300].rstrip(".")
-            logger.warning(f"Agent {name}: answer not readable ({problem}). It wrote:\n{_quoted(text)}")
-            if run.answered and ("unreadable" in run.reminders or not re.search(r"\d", text)):
+            logger.warning(f"Agent {name}: answer not readable ({_quoted(problem)}). It wrote:\n{_quoted(text)}")
+            if run.answered and not re.search(r"\d", text):
                 return None  # the answer it gave before opening a page stands
-            # With a number in it, it may have changed its mind: then that answer mustn't stand
+            # With a number in it, it may have changed its mind. Then that answer mustn't stand,
+            # however this ends
+            run.value = None
             if "unreadable" in run.reminders:
                 raise Stopped("unreadable answer") from e
             run.reminders.append("unreadable")
@@ -1077,7 +1089,7 @@ class Agent:
             elif getattr(reply, "container", None) is not None:
                 run.container = reply.container.id
             for line in lines:
-                logger.info(f"Agent {name}: {line}" + (" (lost)" if error else ""))
+                logger.info(f"Agent {name}: {_quoted(line)}" + (" (lost)" if error else ""))
             run.cost += spend.record_agent(MODEL, usage, seconds=seconds, stop=stop, **tally)
             if os.getenv(spend.TRACE_VARIABLE):
                 spend.log_trace(reply.to_json(), "Agent trace", longest=1500)
@@ -1124,6 +1136,7 @@ def page(runs: list[Run], published: bool) -> list[str]:
         "- A question posts the even average of the panel's forecast and its own, or the panel's"
         " alone where it gave none in time."
         + ("" if published else " This was a dry run, so nothing was posted."),
+        "- It ran as " + ("`blend:both`: its code could open pages too." if runs[0].pages_from_code else "`blend`."),
     ]
     started = [run for run in runs if run.requests]
     total = sum(run.cost for run in runs)
