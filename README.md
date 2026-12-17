@@ -63,7 +63,7 @@ halves of the split read pages, partway through it: see rule I in [JUDGING.md](J
 
 ### Reading the weekly review
 
-**Confirmed submissions** matches resolved, scored Fall 2026 and MiniBench questions
+**Confirmed submissions** matches resolved, scored FutureEval and MiniBench questions
 to accepted payloads by question, post and submission time. The weekly review checks
 categorical probabilities against the review and numeric bin mass against the official
 baseline score when available. It counts exclusions separately. Before logging began

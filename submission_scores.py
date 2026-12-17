@@ -21,9 +21,14 @@ _BAD_DATA = (KeyError, TypeError, ValueError, ArithmeticError, OSError)
 def _tournament(q: dict) -> str | None:
     if q.get("project_id") == 33121:
         return "Fall 2026"
-    slug = q.get("project_slug")
-    if re.fullmatch(r"minibench(?:-\d{4}-\d{2}-\d{2})?", str(slug)) or (
-        not slug and re.fullmatch(r"MiniBench - \d{4}-\d{2}-\d{2}", str(q.get("project_name")))
+    slug, name = str(q.get("project_slug")), str(q.get("project_name"))
+    if season := (  # a later one (AIB_TOURNAMENT_ID), by how Metaculus names them
+        re.fullmatch(r"(\w+)-futureeval-(\d{4})", slug)
+        or re.fullmatch(r"(\w+) (\d{4}) FutureEval Bot Tournament", name)
+    ):
+        return f"{season[1].capitalize()} {season[2]}"
+    if re.fullmatch(r"minibench(?:-\d{4}-\d{2}-\d{2})?", slug) or (
+        not q.get("project_slug") and re.fullmatch(r"MiniBench - \d{4}-\d{2}-\d{2}", name)
     ):
         return "MiniBench"
     return None

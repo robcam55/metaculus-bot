@@ -62,6 +62,17 @@ class ScoreTests(unittest.TestCase):
         self.assertIn("Left out: 1 with the second forecaster averaged in", "\n".join(lines))
         self.assertIn("| Fall 2026 | split / targeted | all | 4 | -5.75 ± 11.43 | 0 |", lines)
 
+    def test_a_later_season_counts(self):
+        named = {"project_name": "Spring 2027 FutureEval Bot Tournament"}, {"project_slug": "spring-futureeval-2027"}
+        for names in named:
+            q, r = pair()
+            q.update(project_id=33400, **names)
+            self.assertIn("| Spring 2027 | control | all | 1 | +5.00 | 0 |", scoring.report([q], [r]))
+        for other in ({"project_name": "Market Pulse 27Q1"}, {"project_slug": "metaculus-cup-spring-2027"}):
+            q, r = pair()
+            q.update(project_id=33401, **other)
+            self.assertIn("outside tournament scope (1)", "\n".join(scoring.report([q], [r])))
+
     def test_paired_points_and_coverage(self):
         binary, br = pair()
         mc, mr = pair(2, "multiple_choice", "a")
