@@ -114,7 +114,7 @@ jobs:
           OPENROUTER_OWN_API_KEY: ${{ secrets.OPENROUTER_OWN_API_KEY }}
           EXTRA_FORECASTERS: ${{ vars.EXTRA_FORECASTERS }}
           # A second forecaster that does its own research, on Rob's Anthropic key: off (or
-          # empty), or silent, which posts nothing (README, "Second forecaster")
+          # empty), or blend, once a setup in setups.py counts it (README, "Second forecaster")
           AGENT_MODE: ${{ vars.AGENT_MODE }}
           PARSER_MODEL: ${{ vars.PARSER_MODEL }}
           ASKNEWS_STRATEGY: ${{ vars.ASKNEWS_STRATEGY }}

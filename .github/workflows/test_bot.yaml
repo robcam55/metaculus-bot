@@ -11,7 +11,7 @@ on:
           - own-key
         default: credits
       questions:
-        description: "How many bot-testing-area questions (empty: the TEST_QUESTIONS variable, or 3)"
+        description: "How many questions (empty: the TEST_QUESTIONS variable, or 3)"
         default: ""
       # Trying a new model before a switch (model_watch.py opens an issue for each release).
       # Empty runs the bot's own. On your key, Anthropic's ids: anthropic/claude-...
@@ -36,10 +36,14 @@ on:
         description: "Research tool setting to try on your key, e.g. basic:5 or filtered:4 (empty: RESEARCH_TOOLS)"
         default: ""
       agent:
-        description: "Second forecaster, on your key only: silent posts nothing of its own, blend averages it in, both lets its code open pages"
+        description: "Second forecaster, on your key only: blend averages it in, both lets its code open pages"
         type: choice
-        options: ["off", silent, "silent:both", blend, "blend:both"]
+        options: ["off", blend, "blend:both"]
         default: "off"
+      closed:
+        description: "Use FutureEval and MiniBench questions that have closed and not resolved, and post nothing (never open ones: README)"
+        type: boolean
+        default: false
 
 # Add concurrency group to prevent parallel runs
 concurrency:
@@ -123,4 +127,5 @@ jobs:
           TRIAL_EXTRA_FORECASTERS: ${{ inputs.extra }}
           TRIAL_RESEARCH_TOOLS: ${{ inputs.research_tools }}
           TRIAL_AGENT: ${{ inputs.agent }}
+          TRIAL_CLOSED: ${{ inputs.closed }}
           TRIAL_RAW_TRACE: "true" # logs each research reply's block types, tool inputs and the first 400 characters code printed (1,500 for the second forecaster's); Test Bot only

@@ -99,7 +99,7 @@ class Trace:
     members: dict[int, tuple[str, Any, bool]] = field(default_factory=dict)
     confirmed: dict | None = None
     evidence: list[str] = field(default_factory=list)
-    # Once the second forecaster's blend is posted: its run, and the panel's forecast alone
+    # Where the second forecaster ran: its run, and the panel's forecast alone
     agent: tuple[dict, Any] | None = None
     panel: Any = None
 
@@ -162,20 +162,16 @@ class Trace:
         except Exception as exc:
             logger.warning("Confirmed forecast log unavailable (%s)", type(exc).__name__)
 
-    def save_agent(self, run: dict, value) -> None:
-        """A silent run of the second forecaster (agent_forecaster.py), on a line of its own
-        after the question's, so the question's is safe first. It has no question_id: nothing
-        may read it as a submission. Its times are the submission's, to pair the two."""
+    def save_try(self, run: dict) -> None:
+        """The second forecaster (agent_forecaster.py) worked on this question, and then nothing
+        was posted. The line has no question_id: nothing may read it as a submission."""
         try:
-            confirmed = self.confirmed or {}
             _append({
                 "version": 1,
                 "agent_for": self.question.id_of_question,
                 "post_id": self.question.id_of_post,
-                "started_at": confirmed.get("started_at"),
-                "posted_at": confirmed.get("posted_at"),
                 "commit": os.getenv("GITHUB_SHA"),
-                "agent": {**run, "payload": None if value is None else _payload(value, self.question)},
+                "agent": run,
             })
         except Exception as exc:
             logger.warning("Second forecaster's log line unavailable (%s)", type(exc).__name__)

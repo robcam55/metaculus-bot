@@ -1,5 +1,5 @@
-"""Whole questions through the bot with the second forecaster off, silent and blended: what is
-posted, what the private log keeps, and that nothing it does can cost the bot a forecast.
+"""Whole questions through the bot with the second forecaster off and on: what is posted, what
+the private log keeps, and that nothing it does can cost the bot a forecast.
 The panel's models, the research, Metaculus and Anthropic are all stand-ins on this machine."""
 
 import asyncio
@@ -75,7 +75,7 @@ class WholeQuestions(unittest.TestCase):
         self.enterContext(mock.patch.object(af, "RETRY_WAIT_S", 0.01))
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
-    def ask(self, questions, *script, mode="silent", limit=20.0, panel_fails=False, room=None, comments_fail=False):
+    def ask(self, questions, *script, limit=20.0, panel_fails=False, tried=None, comments_fail=False, publish=True):
         """Runs the questions and returns (results, posts, runs, the private log's records)."""
         questions = questions if isinstance(questions, list) else [questions]
         posts, runs, calls, headlines = [], [], {}, "**Headline** The table moved (2026-12-16)."
@@ -83,7 +83,7 @@ class WholeQuestions(unittest.TestCase):
         agent = None
         if fake:
             self.addCleanup(fake.close)
-            agent = af.Agent(mode, runs=runs, room=room, client=fake.client)
+            agent = af.Agent(runs=runs, tried=tried, client=fake.client)
             agent.time_limit = limit
         self.fake = fake
 
@@ -133,12 +133,12 @@ class WholeQuestions(unittest.TestCase):
             mock.patch.object(time, "sleep", lambda s: None),
             spend.collecting() as self.ledger,
         ):
-            bot = main.make_bot("anthropic", budget.TIERS["opus-3"], publish=True, metaculus_client=client, agent=agent)
+            bot = main.make_bot("anthropic", budget.TIERS["opus-3"], publish=publish, metaculus_client=client, agent=agent)
             results = asyncio.run(bot.forecast_questions(questions, return_exceptions=True))
             records, unreadable = submission_log.load()
         self.assertEqual(unreadable, 0)
         self.assertEqual(bot._agent_runs, {})  # nothing is left behind, whatever happened
-        self.assertTrue(all(run.task.done() for run in runs))
+        self.assertTrue(all(run.task is None or run.task.done() for run in runs))
         return results, posts, runs, records
 
     @staticmethod
@@ -151,62 +151,58 @@ class WholeQuestions(unittest.TestCase):
         bodies = [json.dumps(body) for path, body in posts if path == "comments/create/"]
         return [re.sub(r"\*(Time Spent|Total Cost)\*: [^\\]*", "", body) for body in bodies]
 
-    def test_silent_changes_nothing_that_is_posted(self):
-        good = {
-            "binary": "Probability: 90%", "multiple_choice": "Red: 10%\nBlue: 90%", "numeric": OWN_NUMBERS,
-        }
+    def test_without_its_forecast_the_panels_is_posted(self):
+        """The same forecast and comment as with it off. The log says what became of it."""
         for kind in PANEL:
-            results, posts, _, records = self.ask(question(kind))
+            results, posts, _, (alone,) = self.ask(question(kind))
             self.assertFalse(isinstance(results[0], BaseException), results)
-            self.assertEqual((len(self.forecasts(posts)), len(self.comments(posts)), len(records)), (1, 1, 1))
+            self.assertEqual((len(self.forecasts(posts)), len(self.comments(posts))), (1, 1))
             cases = {
-                "answers": ([reply(*fetch(1), text(good[kind]))], "answered", True),
-                "can't be read": ([reply(*fetch(1), text("?")), reply(text("?"))], "unreadable answer", False),
-                "is refused": ([error(401, "authentication_error", "x")], "AuthenticationError (authentication_error)", False),
-                "stalls": ([reply(*fetch(1), text("x"), stall=(2, 30))], "time limit", False),
+                "can't be read": ([reply(*fetch(1), text("?")), reply(text("?"))], "unreadable answer"),
+                "is refused": ([error(401, "authentication_error", "x")], "AuthenticationError (authentication_error)"),
+                "stalls": ([reply(*fetch(1), text("x"), stall=(2, 30))], "time limit"),
             }
-            for case, (script, status, answered) in cases.items():
+            for case, (script, status) in cases.items():
                 with self.subTest(kind=kind, case=case):
-                    with_it = self.ask(question(kind), *script, limit=0.6 if case == "stalls" else 20)
-                    self.assertFalse(isinstance(with_it[0][0], BaseException), with_it[0])
-                    self.assertEqual(self.forecasts(with_it[1]), self.forecasts(posts))
-                    self.assertEqual(self.comments(with_it[1]), self.comments(posts))
-                    (run,), (main_line, own_line) = with_it[2], with_it[3]
-                    self.assertEqual((run.status, run.answered), (status, answered))
+                    results, with_it, (run,), (line,) = self.ask(question(kind), *script, limit=0.6 if case == "stalls" else 20)
+                    self.assertFalse(isinstance(results[0], BaseException), results)
+                    self.assertEqual(self.forecasts(with_it), self.forecasts(posts))
+                    self.assertEqual(self.comments(with_it), self.comments(posts))
+                    self.assertEqual((run.status, run.answered, run.blended), (status, False, False))
                     self.assertIsNotNone(run.panel)
+                    own, panel = line.pop("agent"), line.pop("panel")
                     changing = ("started_at", "posted_at")
                     self.assertEqual(
-                        {k: v for k, v in main_line.items() if k not in changing},
-                        {k: v for k, v in records[0].items() if k not in changing},
+                        {k: v for k, v in line.items() if k not in changing},
+                        {k: v for k, v in alone.items() if k not in changing},
                     )
-                    self.assertNotIn("question_id", own_line)
-                    self.assertEqual((own_line["agent_for"], own_line["post_id"]), (1, 77))
-                    self.assertEqual([own_line[k] for k in changing], [main_line[k] for k in changing])
-                    self.assertEqual((own_line["agent"]["mode"], own_line["agent"]["status"]), ("silent", status))
-                    self.assertEqual(own_line["agent"]["payload"] is not None, answered)
-                    self.assertEqual(own_line["agent"]["label"], "anthropic/claude-opus-5-5-agent")
-                    own = own_line["agent"]
+                    self.assertEqual(panel, line["payload"])
+                    self.assertEqual((own["status"], own["payload"]), (status, None))
+                    self.assertEqual(own["label"], "anthropic/claude-opus-5-5-agent")
                     self.assertEqual(
                         (own["cost"], own["seconds"], own["searches"], own["pages"], own["requests"]),
                         (round(run.cost, 4), round(run.seconds, 1), [run.searches, run.searches_failed],
                          [run.pages, len(run.pages_failed)], run.requests),
                     )
-                    self.assertEqual(len(af.silent_runs(with_it[3])), 1)
-        self.assertEqual(set(own_line["agent"]) & {"text", "report"}, set())
+                    self.assertEqual(set(own) & {"text", "report"}, set())
+        # One that fails to average is left out too
+        _, alone, _, _ = self.ask(question())
+        with mock.patch.object(af, "even_blend", side_effect=ValueError("no")):
+            _, posts, _, _ = self.ask(question(), reply(*fetch(1), text("Probability: 90%")))
+        self.assertEqual(self.forecasts(posts), self.forecasts(alone))
+        self.assertEqual(self.comments(posts), self.comments(alone))
 
     def test_the_log_keeps_what_failed(self):
         script = reply(*search(1, error="too_many_requests"), *fetch(1, error="url_not_accessible"), *fetch(2), text("Probability: 90%"))
-        _, _, (run,), (_, line) = self.ask(question(), script)
+        _, _, _, (line,) = self.ask(question(), script)
         self.assertEqual((line["agent"]["searches"], line["agent"]["pages"]), ([0, 1], [1, 1]))
         self.assertGreater(line["agent"]["cost"], 0)
 
     def test_one_that_never_got_its_turn(self):
-        """Logged without a forecast, so the table and the 20 count it."""
         with mock.patch.object(af, "STARTED", time.monotonic() - af.LAST_START_S - 1):
-            _, posts, (run,), records = self.ask(question(), reply(text("x")))
+            _, posts, (run,), (line,) = self.ask(question(), reply(text("x")))
         self.assertEqual((len(self.forecasts(posts)), run.status), (1, "not started: too late in the run"))
-        self.assertEqual((records[1]["agent"]["payload"], records[1]["agent"]["status"]), (None, run.status))
-        self.assertEqual(len(af.silent_runs(records)), 1)
+        self.assertEqual((line["agent"]["payload"], line["agent"]["status"]), (None, run.status))
 
     def test_what_it_is_told(self):
         self.ask(question(), reply(*fetch(1), text("Probability: 90%")))
@@ -218,7 +214,7 @@ class WholeQuestions(unittest.TestCase):
 
     def test_blend_posts_the_average(self):
         results, posts, (run,), records = self.ask(
-            question(), reply(*fetch(1), text("The table opened.\n\nProbability: 90%")), mode="blend"
+            question(), reply(*fetch(1), text("The table opened.\n\nProbability: 90%"))
         )
         self.assertAlmostEqual(self.forecasts(posts)[0][0]["probability_yes"], (0.4 + 0.9) / 2)
         self.assertAlmostEqual(results[0].prediction, 0.65)
@@ -227,58 +223,51 @@ class WholeQuestions(unittest.TestCase):
         self.assertIn("The table opened.", comment)
         (record,) = records
         self.assertEqual(record["panel"], {"probability_yes": 0.4})
-        self.assertEqual((record["agent"]["mode"], record["agent"]["payload"]), ("blend", {"probability_yes": 0.9}))
+        self.assertEqual((record["agent"]["status"], record["agent"]["payload"]), ("answered", {"probability_yes": 0.9}))
         self.assertAlmostEqual(record["payload"]["probability_yes"], 0.65)
         self.assertEqual(record["models"], ["anthropic/claude-opus-5.5"] * 3)  # the panel's
         self.assertIn("*Forecaster 4*", results[0].explanation)
         # Its cost is in the comment's total
         costs = []
-        for mode in ("silent", "blend"):
-            script = reply(*fetch(1), text("Probability: 90%"), usage={"output_tokens": 100_000})
-            _, posts, (run,), _ = self.ask(question(), script, mode=mode)
+        for script in ((), (reply(*fetch(1), text("Probability: 90%"), usage={"output_tokens": 100_000}),)):
+            _, posts, runs, _ = self.ask(question(), *script)
             (body,) = [json.dumps(body) for path, body in posts if path == "comments/create/"]
             costs.append(float(re.search(r"\*Total Cost\*: \$([\d.]+)", body)[1]))
+        (run,) = runs
         self.assertGreater(run.cost, 2)
         self.assertAlmostEqual(costs[1] - costs[0], run.cost, delta=0.01)
 
         _, posts, _, (record,) = self.ask(
-            question("multiple_choice"), reply(*fetch(1), text("Red: 10%\nBlue: 90%")), mode="blend"
+            question("multiple_choice"), reply(*fetch(1), text("Red: 10%\nBlue: 90%"))
         )
         posted = self.forecasts(posts)[0][0]["probability_yes_per_category"]
         self.assertAlmostEqual(posted["Red"], (0.7 + 0.1) / 2)
 
-        _, posts, _, (record,) = self.ask(question("numeric"), reply(*fetch(1), text(OWN_NUMBERS)), mode="blend")
+        _, posts, _, (record,) = self.ask(question("numeric"), reply(*fetch(1), text(OWN_NUMBERS)))
         posted = np.array(self.forecasts(posts)[0][0]["continuous_cdf"])
         both = [np.array(record[k]["continuous_cdf"]) for k in ("panel",)] + [np.array(record["agent"]["payload"]["continuous_cdf"])]
         np.testing.assert_allclose(posted, sum(both) / 2, atol=2e-6)
         self.assertGreater(abs(both[0] - both[1]).max(), 0.05)
         self.assertGreaterEqual(np.diff(posted).min(), 5e-5 - 1e-12)
 
-    def test_blend_falls_back_to_the_panel(self):
-        _, alone, _, _ = self.ask(question())
-        for script, limit in (
-            ([error(401, "authentication_error", "x")], 20),
-            ([reply(*fetch(1), text("?")), reply(text("?"))], 20),
-            ([reply(*fetch(1), text("x"), stall=(2, 30))], 0.6),
-        ):
-            results, posts, (run,), (record,) = self.ask(question(), *script, mode="blend", limit=limit)
-            self.assertEqual(self.forecasts(posts), self.forecasts(alone))
-            self.assertEqual(self.comments(posts), self.comments(alone))
-            self.assertFalse(run.blended)
-            self.assertEqual((record["agent"]["payload"], record["panel"]), (None, record["payload"]))
-        # One that fails to average is left out too
-        with mock.patch.object(af, "even_blend", side_effect=ValueError("no")):
-            _, posts, _, _ = self.ask(question(), reply(*fetch(1), text("Probability: 90%")), mode="blend")
-        self.assertEqual(self.forecasts(posts), self.forecasts(alone))
-        self.assertEqual(self.comments(posts), self.comments(alone))
-
-    def test_blend_never_waits_past_the_close(self):
+    def test_it_never_waits_past_the_close(self):
         slow = reply(*fetch(1), text("x"), stall=(2, 30))
         started = time.monotonic()
-        _, posts, (run,), _ = self.ask(question(closes_in=timedelta(minutes=9)), slow, mode="blend")
+        _, posts, (run,), _ = self.ask(question(closes_in=timedelta(minutes=9)), slow)
         self.assertLess(time.monotonic() - started, 10)
         self.assertEqual(self.forecasts(posts)[0][0]["probability_yes"], 0.4)
         self.assertEqual(run.status, "cancelled")
+
+    def test_a_dry_run_on_a_closed_question(self):
+        """The Test Bot's "closed" input: the whole question is worked through, with nothing
+        posted or logged, and nothing it is told says that forecasting on it is over."""
+        slow = reply(*fetch(1), text("Probability: 90%"), stall=(2, 0.3))
+        results, posts, (run,), records = self.ask(question(closes_in=timedelta(days=-2)), slow, publish=False)
+        self.assertAlmostEqual(results[0].prediction, 0.65)
+        self.assertEqual((posts, records, run.value, run.blended), ([], [], 0.9, True))
+        told = self.fake.requests[0]["messages"][0]["content"]
+        self.assertTrue(told.startswith("Today is 20"), told)
+        self.assertNotIn("closes", told)
 
     def test_a_question_that_fails_stops_it(self):
         started = time.monotonic()
@@ -288,17 +277,31 @@ class WholeQuestions(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 45)  # the panel's own tries take about 10
         self.assertIsInstance(results[0], BaseException)
         self.assertEqual((posts, run.answered), ([], False))
-        for record in records:  # nothing that could be read as a submission
-            self.assertNotIn("question_id", record)
-            self.assertIsNone(record["posted_at"])
+        # A line that can't be read as a submission, for the next run to count
+        self.assertEqual(([r["agent_for"] for r in records], [set(r) & {"question_id", "posted_at"} for r in records]), ([1], [set()]))
+        self.assertEqual(records[0]["agent"]["status"], "cancelled")
+        self.assertEqual(af.tries(records), {1: 1})
+        # One that hadn't cost anything leaves no line
+        with mock.patch.object(af, "STARTED", time.monotonic() - af.LAST_START_S - 1):
+            _, _, (run,), records = self.ask(question(), reply(text("x")), panel_fails=True)
+        self.assertEqual((run.requests, records), (0, []))
+
+    def test_a_question_that_keeps_failing(self):
+        """After two such tries the panel's forecast goes alone, and the log says why."""
+        _, alone, _, _ = self.ask(question())
+        _, posts, (run,), (line,) = self.ask(question(), reply(text("x")), tried=af.tries([{"agent_for": 1}] * 2))
+        self.assertEqual((self.forecasts(posts), self.fake.requests), (self.forecasts(alone), []))
+        self.assertEqual(line["agent"]["status"], "not started: the question has failed 2 times after its work")
+        self.assertEqual(len(af.quiet([line])), 1)  # so the alert sees it
 
     def test_a_lost_comment_keeps_it(self):
-        results, posts, (run,), records = self.ask(
+        results, posts, _, (record,) = self.ask(
             question(), reply(*fetch(1), text("Probability: 90%"), stall=(2, 0.5)), comments_fail=True
         )
         self.assertIsInstance(results[0], BaseException)  # as before: the package's error stands
-        self.assertEqual((len(self.forecasts(posts)), run.value), (1, 0.9))
-        self.assertEqual([("question_id" in r, "agent" in r) for r in records], [(True, False), (False, True)])
+        self.assertAlmostEqual(self.forecasts(posts)[0][0]["probability_yes"], 0.65)
+        self.assertEqual((record["question_id"], record["agent"]["payload"]), (1, {"probability_yes": 0.9}))
+        self.assertEqual(af.tries([record]), {})  # it was posted
 
     def test_parts_of_a_group_question(self):
         """They share one address. Each gets its own run, and its own answer."""
@@ -307,18 +310,11 @@ class WholeQuestions(unittest.TestCase):
             number = int(re.search(r"Question (\d)\?", body["messages"][0]["content"])[1])
             return reply(*fetch(1), text(f"Probability: {number * 20}%"))
 
-        parts = [question(number=n) for n in (1, 2, 3)]
-        _, _, runs, records = self.ask(parts, by_question)
-        own = {r["agent_for"]: r["agent"]["payload"]["probability_yes"] for r in records if "agent_for" in r}
+        _, posts, _, records = self.ask([question(number=n) for n in (1, 2, 3)], by_question)
+        own = {r["question_id"]: r["agent"]["payload"]["probability_yes"] for r in records}
         self.assertEqual(own, {1: 0.2, 2: 0.4, 3: 0.6})
-        _, posts, _, _ = self.ask(parts, by_question, mode="blend")
         posted = {body[0]["question"]: body[0]["probability_yes"] for body in self.forecasts(posts)}
         self.assertEqual({k: round(v, 6) for k, v in posted.items()}, {1: 0.3, 2: 0.4, 3: 0.5})
-
-    def test_room(self):
-        parts = [question(number=n) for n in (1, 2, 3)]
-        results, posts, runs, records = self.ask(parts, lambda body: reply(*fetch(1), text("Probability: 50%")), room=2)
-        self.assertEqual((len(self.forecasts(posts)), len(runs), len(af.silent_runs(records))), (3, 2, 2))
 
     def test_a_line_cut_off_in_the_log(self):
         """A run killed while it wrote leaves half a line. The next one starts on a line of its own."""
@@ -343,9 +339,16 @@ class WholeQuestions(unittest.TestCase):
         _, alone, _, _ = self.ask(question())
         for name in ("brief", "asks"):
             with mock.patch.object(af, name, side_effect=RuntimeError("no")):
-                for mode in ("silent", "blend"):
-                    results, posts, runs, _ = self.ask(question(), reply(text("x")), mode=mode)
-                    self.assertEqual((self.forecasts(posts), runs), (self.forecasts(alone), []))
+                _, posts, runs, _ = self.ask(question(), reply(text("x")))
+                self.assertEqual((self.forecasts(posts), runs), (self.forecasts(alone), []))
+
+    def test_trouble_with_its_record(self):
+        """Nor can writing down what it did cost a forecast."""
+        with mock.patch.object(af.Run, "record", side_effect=RuntimeError("no")):
+            _, posts, _, (line,) = self.ask(question(), reply(*fetch(1), text("Probability: 90%")))
+        self.assertAlmostEqual(self.forecasts(posts)[0][0]["probability_yes"], 0.65)
+        self.assertEqual(line["payload"], {"probability_yes": 0.65})
+        self.assertNotIn("agent", line)
 
 
 if __name__ == "__main__":

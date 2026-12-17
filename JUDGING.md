@@ -160,27 +160,34 @@ the plan Rob approved on 2026-12-17 had it ship that week.
 - The repeated answers and the alert are bug fixes (rule 6).
 
 **J. The second forecaster (`agent_forecaster.py`).** Claude's proposal of 2026-12-17, written
-before it ran on any live question; Rob hasn't ratified it. Whether its forecasts count is his
-decision. These rules say what to tell him.
-- The silent run. At 20 questions, recommend going on if at least 18 were answered and none
-  ran past its time limit without being stopped. The run page gives both. A question counts if
-  it cost something or the bot posted it. Its scores don't decide this: 20 questions can't see
-  a gain of 3 points.
-- What it costs is for Rob to weigh, so give it to him by the month: the silent run's average
-  times 170 questions, or 240 in a month with three MiniBench rounds, on top of the $70 or $99
-  the other Claude calls cost. If the average is above $1.25 a question, show him smaller limits
-  and their cost beside it.
+before its trial; Rob hasn't ratified it. Whether its forecasts count is his decision. These
+rules say what to tell him.
+- The trial: 20 FutureEval and MiniBench questions that had closed and not resolved, through the
+  Test Bot, with nothing posted (README, "Second forecaster"). Recommend going on if at least 18
+  were answered and none ran past its time limit without being stopped. The run page gives both.
+  Its scores don't decide this: 20 questions can't see a gain of 3 points. (The first version of
+  this rule, of the same day, had it run beside the panel on 20 live questions. That was dropped
+  before it ran: Metaculus asks bot makers not to test on open questions.)
+- What it costs is for Rob to weigh, so give it to him by the month: the trial's average times
+  170 questions, or 240 in a month with three MiniBench rounds, on top of the $70 or $99 the
+  other Claude calls cost. If the average is above $1.25 a question, show him smaller limits and
+  their cost beside it.
 - The sealed test of 2026-12-17: 72 questions answered by the audit's own agents before any of
   them resolved (`forward/PROTOCOL.md` in the December audit's folder on Rob's PC). Recommend
   against the blend only if the even average scores clearly worse than what the bot posted
   (rule 3). About 60 have resolved by 12-27; that reading is partial, and the final one comes
   after 2027-01-08. Those agents could load web data straight into their code, and did on 61 of
   the 72. This forecaster can't unless `:both` is on, so it may do less well than that score.
+- The trial's answers are kept too. Where its questions are also in the sealed test, the two can
+  be put side by side to see whether this forecaster answers like those agents. Its own score
+  proves nothing: it ran after the questions had closed, so it could read later news.
 - Once it counts, under a setup of its own (rule 4). Read the "Second forecaster" table, which
   pairs the even average with the panel on the same questions, at 60 and again at 120
   questions. Recommend turning it off only if the average is clearly worse. A gain of 3 points
   won't show at 60, where the difference is known to about ±2.5.
 - The by-setup rows and the leaderboard don't decide it (rule 5).
+- The split research trial compares posted scores, and half of a blended forecast isn't the
+  panel's. So read the split only from questions posted before the blend.
 - Rules A to D judge the panel. So the scorecard leaves blended questions out of A's and B's
   rows and out of D's rows for the posted aggregate, and C and the rest of D read the panel's
   own forecasts.

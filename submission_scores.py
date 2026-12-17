@@ -221,7 +221,7 @@ def _second_forecaster(pairs: dict) -> list[str]:
         "", "**Second forecaster**", "",
         "Paired on the same questions, in spot peer points: its own forecast, and the even average of the two, "
         "each minus the panel's. A question it gave no forecast for counts as 0, because the panel's stands. "
-        "Silent and blended questions both count. A few dozen can't tell a gain of 3 points from none.", "",
+        "A few dozen can't tell a gain of 3 points from none.", "",
         "| Tournament | Type | Questions | No forecast | Its own − panel ± SE | Even average − panel ± SE |",
         "|---|---|---:|---:|---:|---:|",
     ]
@@ -237,14 +237,9 @@ def _second_forecaster(pairs: dict) -> list[str]:
 def report(questions: list[dict], records: list[dict]) -> list[str]:
     """Match one saved submission to each scored question and summarize by arm."""
     by_id = defaultdict(list)
-    silent = {}  # the second forecaster's silent lines, by the submission they ran beside
     for record in records:
-        if not isinstance(record, dict) or record.get("version") != 1:
-            continue
-        if isinstance(record.get("question_id"), int):
+        if isinstance(record, dict) and record.get("version") == 1 and isinstance(record.get("question_id"), int):
             by_id[record["question_id"]].append(record)
-        elif isinstance(record.get("agent_for"), int) and isinstance(record.get("agent"), dict):
-            silent[record["agent_for"], record.get("posted_at")] = record["agent"]
     frequencies = Counter(q["question_id"] for q in questions if isinstance(q.get("question_id"), int))
     exclusions, skipped = Counter(), Counter()
     scores, grids, changes = defaultdict(list), defaultdict(list), defaultdict(list)
@@ -289,14 +284,14 @@ def report(questions: list[dict], records: list[dict]) -> list[str]:
                 grids[key].append(grid)
         points, panel = (50 if grid else 100), full
         try:
-            if "panel" in r:  # a blend was posted: the panel's own forecast is beside it
+            if "panel" in r:  # the second forecaster ran: the panel's own forecast is beside it
                 panel, _ = _outcome(q, r, r["panel"], submitted=False)
                 if not 0 < panel < 1:
                     raise ValueError("Invalid probability")
         except _BAD_DATA:
             skipped["invalid panel forecast"] += 1
             continue
-        if agent := r.get("agent") or silent.get((qid, r["posted_at"])):
+        if agent := r.get("agent"):
             try:
                 pair = None
                 if agent["payload"] is not None:
