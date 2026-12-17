@@ -88,6 +88,11 @@ STARTED = time.monotonic()  # when the program started, shared by the run's pass
 # 20" on 2026-12-17; each costs his key about $0.70 to $1
 SILENT_QUESTIONS = 20
 
+# How many blended questions in a row may go out without its forecast before an issue says so.
+# One is ordinary (a time limit, a refusal); three in a row is about 1 in 1,000 if it answers
+# nine times in ten
+QUIET_AFTER = 3
+
 # Never another forecast of the same question
 BLOCKED_SITES = ["metaculus.com"]
 CODE_TOOL = "code_execution_20260120"
@@ -243,6 +248,21 @@ def silent_count(records: list[dict]) -> int:
     return sum(
         1 for a in agents if isinstance(a, dict) and a.get("mode") == "silent" and a.get("requests")
     )
+
+
+def quiet(records: list[dict]) -> list[tuple[str, str]]:
+    """The private log's latest blended questions that were posted without its forecast, newest
+    first, back to the last one that had it: each one's address and how the run ended."""
+    missed = []
+    for record in reversed(records):
+        agent = record.get("agent")
+        if not isinstance(agent, dict) or agent.get("mode") != "blend":
+            continue
+        if agent.get("payload") is not None:
+            break
+        address = f"https://www.metaculus.com/questions/{record.get('post_id')}/"
+        missed.append((address, str(agent.get("status"))))
+    return missed
 
 
 def tools(pages_from_code: bool) -> list[dict]:

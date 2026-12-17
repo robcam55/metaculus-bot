@@ -371,7 +371,7 @@ $1.00 and $1.21 and took 21 to 142 seconds.
 **When something goes wrong.** The panel's forecast stands alone: after an error, a time or
 cost limit, an answer that can't be read after one reminder, or a refusal by Anthropic's
 safety checks (no other model takes over). In blend mode the bot stops waiting 10 minutes
-before a question closes.
+before a question closes, and an issue opens once 3 questions in a row went out without it.
 
 **What silent mode does change.** Runs take longer. A question's forecast and comment go out
 first, but the run then waits for this forecaster, so a second tournament's questions and the
@@ -390,11 +390,11 @@ $0.90 or less.
 
 **Making it count** is Rob's decision, and takes a pull request:
 1. A new setup in `setups.py` with `agent=True`, and its row in [JUDGING.md](JUDGING.md).
-2. An alert for when it goes quiet. In silent mode the run page shows it; a blend that has
-   quietly turned back into the panel needs an issue, like a missing outside model's.
-3. A higher monthly limit on the key: a month with three MiniBench rounds would cost about
-   $228 with it.
-4. `AGENT_MODE=blend`. To stop it again, set `off`: the next run posts the panel's forecast.
+2. A higher monthly limit on the key. The Claude calls cost about $70 in a month of 170
+   questions now, and about $99 in one with three MiniBench rounds (240 questions). At the
+   first practice run's $0.88 a question, this forecaster adds $150 and $211. The silent
+   run's average replaces that figure.
+3. `AGENT_MODE=blend`. To stop it again, set `off`: the next run posts the panel's forecast.
 
 ## Setup
 

@@ -4,12 +4,12 @@ Alerts that reach Rob as GitHub issues.
 The workflow runs every 20 minutes, so a run that fails to get attention would email Rob
 every 20 minutes for as long as the cause lasts. An alert instead opens one issue the first
 time its event happens, mentioning the repository's owner. Later runs find an issue with
-the same title, open or closed (for Rob's own key, the extra forecasters and the
-Cloudflare clock, open), and open nothing. Each title
+the same title, open or closed (for Rob's own key, the extra forecasters, the second
+forecaster and the Cloudflare clock, open), and open nothing. Each title
 names what makes the event new: a new credit limit after a Metaculus top-up, a new
-month for Rob's own key or the extra forecasters (all of them, or one by its model), a new
-week for research that keeps coming back degraded, or the question whose forecast posted
-without its comment.
+month for Rob's own key, the extra forecasters (all of them, or one by its model) or the
+second forecaster, a new week for research that keeps coming back degraded, or the question
+whose forecast posted without its comment.
 
 No forecasting-tools import here, so the offline checks can exercise it directly.
 """
@@ -222,6 +222,29 @@ def extra_silent(model: str, questions: list[str], errors: str) -> bool:
         " forecaster\" table of the next run that forecasts a question shows the model working"
         " again (most runs forecast none and have no such table). Leave this issue open until"
         " it answers, then close it: if it stops again, a new issue opens.",
+        open_only=True,
+    )
+
+
+def agent_silent(missed: list[tuple[str, str]]) -> bool:
+    """The second forecaster's blend has turned back into the panel alone: the latest questions
+    all posted without it. `missed` is each one's address and how its run ended, newest first.
+    One issue a month; like extras_silent it counts only while open."""
+    return raise_alert(
+        f"The second forecaster returned no forecasts ({_month()})",
+        f"The last {len(missed)} questions were posted without the second forecaster"
+        " (`AGENT_MODE=blend`, on your own Anthropic key). It gave no forecast for any of them,"
+        " so the panel's went out alone.\n\n"
+        + "\n".join(f"- {address} {status}" for address, status in missed[:20]) + "\n\n"
+        "The forecasts still posted, and this alone never turns a run red. The words after each"
+        " address say how its run ended, and the run's log shows every request."
+        f"{_run_link()}\n\n"
+        "An error's name on every line usually means Anthropic no longer serves a model or tool"
+        " it uses, or an outage. A time or cost limit on every line means the questions need"
+        " more than it may use. It may still cost money: to stop it meanwhile, set the"
+        " repository variable `AGENT_MODE` to `off`. Leave this issue open until \"The second"
+        " forecaster\" table on a run's page shows forecasts again, then close it: if it stops"
+        " again, a new issue opens.",
         open_only=True,
     )
 

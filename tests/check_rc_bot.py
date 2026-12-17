@@ -2131,22 +2131,34 @@ def check_second_forecaster() -> None:
     }
     folder = Path(tempfile.mkdtemp())
 
-    def log(name: str, silent: int) -> str:
-        """A private log with one ordinary submission and this many silent runs."""
+    def log(name: str, silent: int, blended: str = "") -> str:
+        """A private log with one ordinary submission, this many silent runs, and a blended
+        question for each letter of `blended`: y with its forecast, n without."""
         path = str(folder / name)
         with env(SUBMISSION_LOG=path, SUBMISSION_LOG_KEY="a secret"):
             submission_log._append({"version": 1, "question_id": 1})
             for n in range(silent):
                 submission_log._append({"version": 1, "agent_for": n, "agent": {"mode": "silent", "requests": 2}})
+            for n, had in enumerate(blended):
+                agent = {"mode": "blend", "status": "time limit", "payload": {"probability_yes": 0.5} if had == "y" else None}
+                submission_log._append({"version": 1, "question_id": n, "post_id": n, "agent": agent})
         return path
 
-    def run(mode: str = "tournament", **values: str):
-        """(each pass's forecaster, the run page, the warnings about it)"""
+    def run(mode: str = "tournament", asked: bool = False, **values: str):
+        """(each pass's forecaster, the run page, the warnings about it). With `asked`, each
+        pass set it to work on a question."""
         passes: list = []
         real_make_bot = main.make_bot
         printed = io.StringIO()
         values = {"PAY_WITH": "own-key", "ANTHROPIC_API_KEY": "sk-own", "SUBMISSION_LOG_KEY": "a secret", **values}
-        main.make_bot = lambda *a, **k: passes.append(k.get("agent")) or real_make_bot(*a, **k)
+
+        def make_bot(*args, **kwargs):
+            passes.append(kwargs.get("agent"))
+            if asked:
+                passes[-1].runs.append(agent_forecaster.Run("https://example.com/1", status="time limit"))
+            return real_make_bot(*args, **kwargs)
+
+        main.make_bot = make_bot
         try:
             with contextlib.redirect_stdout(printed):
                 _, summary, exited, _ = run_main(mode, 100.0, questions, OPENROUTER_API_KEY="sk-fake", **values)
@@ -2203,6 +2215,20 @@ def check_second_forecaster() -> None:
         setups.SETUPS = (*real_setups, setups.Setup("s99", None, "x", agent=True))
         passes, summary, warnings = run(AGENT_MODE="blend", SUBMISSION_LOG=log("counts", 20))
         assert [(a.mode, a.room) for a in passes] == [("blend", None)] * 2 and warnings == [], (passes, warnings)
+        # three in a row without it: one issue, from a run that set it to work
+        def told_rob() -> int:
+            return sum(x.startswith("The second forecaster returned no forecasts (") for x in LAST["alerts"])
+
+        for blended, asked, told in (("ynnn", True, True), ("ynnn", False, False), ("nnny", True, False), ("ynn", True, False)):
+            path = log(f"{blended}-{asked}", 0, blended)
+            _, summary, _ = run(asked=asked, AGENT_MODE="blend", SUBMISSION_LOG=path)
+            assert told_rob() == told, (blended, asked, LAST["alerts"])
+            line = "- The last 3 questions were posted without the second forecaster. Opened an issue to tell Rob."
+            assert (line in summary) == told, (blended, asked, summary)
+        # and silent mode, which posts nothing of its own, never opens it
+        setups.SETUPS = real_setups
+        run(asked=True, AGENT_MODE="silent", SUBMISSION_LOG=log("quiet silent", 0, "nnn"))
+        assert told_rob() == 0, LAST["alerts"]
     finally:
         setups.SETUPS = real_setups
 

@@ -2539,6 +2539,28 @@ def extras_alert(health: ResearchHealth, forecast: set[str]) -> list[str]:
     return notes
 
 
+def agent_alert(mode: str, runs: list[agent_forecaster.Run]) -> list[str]:
+    """One issue when the private log's latest blended questions, QUIET_AFTER of them or more,
+    all went out without the second forecaster: its blend would otherwise turn back into the
+    panel alone with every run green. Only a run that set it to work looks, so an issue Rob
+    has closed doesn't open again before there is news. Lines for the run page. Telling only,
+    after the forecasts are posted: this never raises."""
+    if mode != "blend" or not runs:
+        return []
+    try:
+        missed = agent_forecaster.quiet(submission_log.load()[0])
+        if len(missed) < agent_forecaster.QUIET_AFTER:
+            return []
+        opened = alerts.agent_silent(missed)
+        return [
+            f"- The last {len(missed)} questions were posted without the second forecaster."
+            + (" Opened an issue to tell Rob." if opened else "")
+        ]
+    except Exception as e:
+        logger.warning(f"Second forecaster's alert failed ({type(e).__name__})")
+        return []
+
+
 def comment_alerts(questions: list[MetaculusQuestion], failed: dict[int, str]) -> list[str]:
     """One issue for each forecast that posted without its comment (`failed`, from
     CommentWatchClient: post id to error type), naming the question so Rob can add the
@@ -2941,6 +2963,7 @@ def main() -> None:
     elif extras_without_key:
         notes.append(f"- Extra forecasters off: EXTRA_FORECASTERS is set but {OWN_OPENROUTER_KEY} isn't.")
         print(f"::warning title=Extra forecasters off::EXTRA_FORECASTERS is set but {OWN_OPENROUTER_KEY} isn't")
+    notes += agent_alert(second.mode, agent_runs)
     if notes:
         lines += ["", *notes]
     print("\n".join(lines) + "\n")

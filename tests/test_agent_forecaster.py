@@ -541,6 +541,26 @@ class Choosing(unittest.TestCase):
         self.assertEqual(af.silent_count(records), 2)
 
 
+class Quiet(unittest.TestCase):
+    """Blended questions that went out without it, as the private log has them."""
+
+    @staticmethod
+    def blended(post, payload=None, status="time limit"):
+        return {"post_id": post, "agent": {"mode": "blend", "status": status, "payload": payload}}
+
+    def test_back_to_the_last_one_it_answered(self):
+        had = self.blended(1, {"probability_yes": 0.4}, "answered")
+        silent = {"post_id": 9, "agent": {"mode": "silent", "payload": None, "requests": 2}}
+        plain = {"post_id": 8, "question_id": 8}
+        log = [self.blended(5), had, self.blended(2), silent, plain, self.blended(3, status="NotFoundError")]
+        self.assertEqual(
+            af.quiet(log),
+            [("https://www.metaculus.com/questions/3/", "NotFoundError"), ("https://www.metaculus.com/questions/2/", "time limit")],
+        )
+        self.assertEqual(af.quiet([*log, had]), [])
+        self.assertEqual(af.quiet([]), [])
+
+
 class RunPage(unittest.TestCase):
     def test_rows(self):
         self.assertEqual(af.page([], "off"), [])
