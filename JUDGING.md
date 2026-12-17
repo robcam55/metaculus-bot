@@ -149,7 +149,8 @@ the plan Rob approved on 2026-12-17 had it ship that week.
   the page opens that failed, from each report's own tally in the Spend line (22 of 92 under
   s6, 83 of 279 since s4). If 36 or more of the first 90 under s7 fail, recommend stored copies
   back. Second, the reports that say a page they opened came back as an old copy (8 of 73 under
-  s6, 17 of 161 before). 2 or fewer of the first 60 would show the change works.
+  s6, 17 of 161 before). 2 or fewer of the first 60 would show the change works; Wikipedia,
+  which still came back as a copy four days old in the Test Bot, doesn't count.
   `RESEARCH_WEB_FETCH=false` stops page opens at once; stored copies come back only by a code
   change (the `use_cache` line).
 - The split research trial runs on through s7. Both halves get the new page reader, and the

@@ -213,21 +213,24 @@ ANTHROPIC_SEARCH_TOOL = {
 # rows (a PDF isn't capped). Two pages that long cost about $0.10 to $0.13 a question more
 # than under the 8,000 of s6. A fetch that fails still counts. RESEARCH_WEB_FETCH=false turns
 # it off without a code change; only deleting the use_cache line brings stored copies back.
+# metaculus.com is never opened: opened live, each page is an automated visit, which its terms
+# of 2026-12-03 allow only through its API. Search results can still name its questions.
 ANTHROPIC_FETCH_TOOL = {
     "type": "web_fetch_20260309",
     "name": "web_fetch",
     "max_uses": 2,
     "max_content_tokens": 25000,
     "use_cache": False,
+    "blocked_domains": ["metaculus.com"],
     "citations": {"enabled": True},
     "allowed_callers": ["direct"],
 }
 # RESEARCH_TOOLS, written mode:searches. direct is the default. basic is the older
 # versions, which call directly by default. filtered is the tools as they ran before
-# 2026-11-04: filtered:4 sends exactly that request, the system note included (none). Each
-# direct use can take a server round and a paused reply is thrown away whole (litellm
-# can't continue it), so searches + fetches + the final answer stay within the server's
-# 10 rounds. The trial never reached them.
+# 2026-11-04: filtered:4 sends that request, the system note included (none), with only
+# metaculus.com blocked since. Each direct use can take a server round and a paused reply is
+# thrown away whole (litellm can't continue it), so searches + fetches + the final answer stay
+# within the server's 10 rounds. The trial never reached them.
 RESEARCH_TOOL_MODES = ("direct", "basic", "filtered")
 DEFAULT_RESEARCH_TOOLS = "direct:5"
 MAX_RESEARCH_SEARCHES = 6
@@ -658,7 +661,7 @@ def tool_rules(tools: list[dict]) -> str | None:
     return note.format(
         allowance=(
             f"You have {allowance} and {pages} for this question, and no more."
-            " A fetch that fails still counts."
+            " A fetch that fails still counts, and metaculus.com can't be fetched."
         ),
         first="open it first: fetch its link, or spend one search finding it.",
         counted="search and fetch",
