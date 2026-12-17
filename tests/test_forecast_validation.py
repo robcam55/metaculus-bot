@@ -6,7 +6,8 @@ import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
@@ -42,7 +43,7 @@ class CompletionTests(unittest.TestCase):
 
         with patch.object(general_llm, "acompletion", spend.metered(reply)), spend.collecting() as ledger:
             cut, whole = asyncio.run(run())
-        self.assertIsInstance(cut, ValueError)
+        self.assertIsInstance(cut, fv.NoReply)  # the extra forecasters' alert reads this name
         self.assertIn("length", str(cut))
         self.assertEqual(whole, "Probability: 40%")
         self.assertCountEqual([c.stop for c in ledger.calls], ["length", "stop"])
@@ -54,12 +55,26 @@ class CompletionTests(unittest.TestCase):
             return {"choices": [{"finish_reason": stop}]}
 
         for stop in ("length", "max_tokens", "content_filter", "refusal"):
-            with self.subTest(stop=stop), self.assertRaisesRegex(ValueError, "parser"):
-                with fv.completed_reply("parser"):
+            with self.subTest(stop=stop):
+                with self.assertRaisesRegex(ValueError, "parser") as caught, fv.completed_reply("parser"):
                     asyncio.run(reply(stop))
                     asyncio.run(reply("stop"))
+                # a parser that was cut off says nothing about the forecaster
+                self.assertNotIsInstance(caught.exception, fv.NoReply)
         with fv.completed_reply("parser"):
             asyncio.run(reply("stop"))
+
+    def test_a_model_that_said_nothing_is_told_from_one_that_was_misread(self):
+        async def ask(reply):
+            return await fv.invoke(SimpleNamespace(invoke=AsyncMock(return_value=reply)), "prompt")
+
+        for blank in ("", " \n", None):
+            with self.subTest(blank=blank), self.assertRaises(fv.NoReply):
+                asyncio.run(ask(blank))
+        unread = asyncio.run(ask("Somewhere around a third."))
+        with self.assertRaises(ValueError) as caught:
+            fv.binary_probability(unread)
+        self.assertNotIsInstance(caught.exception, fv.NoReply)
 
 
 class AnswerTests(unittest.TestCase):
@@ -112,6 +127,8 @@ class AnswerTests(unittest.TestCase):
         ]:
             with self.subTest(text=text), self.assertRaises(ValueError):
                 fv.binary_probability(text)
+        with self.assertRaisesRegex(ValueError, "isn't the last line"):
+            fv.binary_probability("Probability: 12%\nThat is my answer.")
 
     def test_named_options_order_labels_markdown_and_floor(self):
         names = ["Red", "> 5", "Other"]

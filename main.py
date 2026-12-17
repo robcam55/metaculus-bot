@@ -82,7 +82,8 @@ logger = logging.getLogger(__name__)
 # metering it records what each call cost (see spend.py). It changes no request.
 spend.install(general_llm)
 # 0.2.92's CDF standardisation can loop forever on a CDF that isn't increasing, freezing
-# the whole run; this bounds it as forecasting-tools 0.3.5 does (see forecast_guards.py)
+# the whole run; this bounds it as forecasting-tools 0.3.5 does, and replaces the package's
+# tails and its push off closed bounds (see forecast_guards.py)
 forecast_guards.install()
 
 # AskNews's free tournament tier allows 1,000 calls a month. The template's
@@ -113,9 +114,10 @@ RESEARCH_RETRY_MARGIN = timedelta(minutes=45)
 # Such a question now waits once for the next run and fresh research, unless it closes
 # within RESEARCH_RETRY_MARGIN. Once only, remembered between runs in the research watch's
 # file (research_watch.waited), so a fault that empties every reply costs one extra
-# research round per question at most (about $0.19 and one AskNews call), never a run of
-# them. Only runs with that file (the scheduled tournament runs) wait: a Test Bot or Cup
-# run has no later run to wait for. Rob approved the wait on 2026-11-08 ("All
+# research round per question at most (about $0.21, or $0.40 with two long pages, and one
+# AskNews call), never a run of them. Only runs with that file (the scheduled tournament
+# runs) wait: a Test Bot or Cup run has no later run to wait for. Rob approved the wait on
+# 2026-11-08 ("All
 # recommended"); waiting once, waiting on a failure too and leaving the run green were
 # Claude's choices, which he ratified that evening, along with the details (keeping the
 # waits as page URLs in the watch's file, no wait after a spend-limit refusal; README, Why).
@@ -203,10 +205,11 @@ ANTHROPIC_SEARCH_TOOL = {
 # use_cache=False opens the page as it is now. By default Anthropic may hand back a stored
 # copy: 17 of 161 reports said theirs was old, some by more than two months (December 2026
 # audit). web_fetch_20260309 is the first version that takes it. No fee for a fetch; a page
-# is billed as input. Its cap of 25,000 tokens holds about 100 kB of text, so a long table
-# isn't cut short; two pages that long cost about $0.09 a question more than under the
-# 8,000 of s6. A fetch that fails still counts. RESEARCH_WEB_FETCH=false turns it off
-# without a code change.
+# is billed as input. Its cap of 25,000 tokens holds about 100 kB of prose but only about
+# 40 kB of numbers, and it cuts the end off, so a long daily table can still lose its newest
+# rows (a PDF isn't capped). Two pages that long cost about $0.10 to $0.13 a question more
+# than under the 8,000 of s6. A fetch that fails still counts. RESEARCH_WEB_FETCH=false turns
+# it off without a code change; only deleting the use_cache line brings stored copies back.
 ANTHROPIC_FETCH_TOOL = {
     "type": "web_fetch_20260309",
     "name": "web_fetch",
@@ -683,7 +686,7 @@ class AnthropicSearchLlm(GeneralLlm):
       research reached the forecasters (and the posted comment) with every URL dropped.
     - Cache the search loop. One cache marker on the prompt is enough for Anthropic to
       cache each round of search results for the next search in the same request, read
-      at a tenth of the input price, instead of billing every round again in full. The
+      at a twentieth of the input price, instead of billing every round again in full. The
       prompt itself is too short to cache.
     - Turn away a reply that stopped early (CUT_SHORT). GeneralLlm accepts any text, so
       a reply holding only "I'll search for this." counted as research. It comes back
@@ -2348,6 +2351,11 @@ def _error_counts(found: Counter) -> str:
     return ", ".join(f"{e} ×{n}" if n > 1 else e for e, n in found.most_common())
 
 
+# The reply came, but its answer couldn't be read: a ValidationError is a number answer the
+# package refuses (in the wrong unit, say). One cut off or blank is a NoReply instead
+UNREADABLE = {"ValueError", "ValidationError"}
+
+
 def extras_alert(health: ResearchHealth, forecast: set[str]) -> list[str]:
     """Issues for extra forecasters that stopped answering. `forecast` holds the questions
     (by question_key) whose forecast went through this run; only those count.
@@ -2355,11 +2363,11 @@ def extras_alert(health: ResearchHealth, forecast: set[str]) -> list[str]:
       of them for it failed, so it went out on the bot's own model alone (a refused
       OpenRouter key, say).
     - One for each model that gave no forecast on any question this run while another extra
-      still answered on at least one of them (too little credit for the dearer model, say).
-      A question the first issue names isn't told twice.
+      still answered on at least one of them (too little credit for every call at once,
+      say). A question the first issue names isn't told twice.
     A model that failed on one question and worked on another is only annotated
-    (health_warnings), and so is a run's one answer that came back but couldn't be read (a
-    ValueError): that model isn't silent. Lines for the run page. Telling only, after the
+    (health_warnings), and so is a run's one answer that came back but couldn't be read
+    (UNREADABLE): that model isn't silent. Lines for the run page. Telling only, after the
     forecasts are posted: this never raises."""
     notes: list[str] = []
     try:
@@ -2381,10 +2389,10 @@ def extras_alert(health: ResearchHealth, forecast: set[str]) -> list[str]:
         for model in dict.fromkeys(model for models in asked.values() for model in models):
             tallies = {key: models[model] for key, models in asked.items() if model in models}
             missed = [key for key in tallies if key not in alone]
-            if any(tally.worked for tally in tallies.values()) or not missed:
+            if health.forecasters[model].worked or not missed:
                 continue
             found = sum((tallies[key].failures for key in missed), Counter())
-            if len(missed) == 1 and set(found) == {"ValueError"}:
+            if sum(found.values()) == 1 and set(found) <= UNREADABLE:
                 continue
             opened = alerts.extra_silent(model, missed, _error_counts(found))
             notes.append(
