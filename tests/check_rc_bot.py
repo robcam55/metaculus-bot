@@ -2037,18 +2037,22 @@ def check_extra_forecasters() -> None:
             assert lines[0].startswith(f"- 2 question(s) forecast without {argon}:") and "failed (APIError ×2, Timeout)" in opened[0][1], opened
             # one answer that came back but couldn't be read isn't silence; two of them, or one
             # beside a refused call, are told
-            for errors, told in ((["ValueError"], []), (["ValueError", "APIError"], [one + "google/gemini-4-argon"])):
+            for errors, quiet in (
+                (["ValueError"], True), (["ValidationError"], True), (["NoReply"], False), (["TypeError"], False),
+                (["ValueError", "APIError"], False), (["ValueError", "ValueError"], False),
+            ):  # fmt: skip
                 lines, titles = tell({"q1": {sol: [None], argon: errors}}, {"q1"})
-                assert titles == told and len(lines) == len(told), (lines, titles)
+                assert titles == ([] if quiet else [one + "google/gemini-4-argon"]), (errors, titles)
+                assert len(lines) == len(titles), (errors, lines)
+            assert "ValueError and ValidationError mean the model answered" in opened[0][1], opened
             lines, titles = tell({q: {sol: [None], argon: ["ValueError"]} for q in ("q1", "q2")}, {"q1", "q2"})
             assert titles == [one + "google/gemini-4-argon"], titles
             lines, titles = tell({"q1": {sol: ["APIError"], argon: ["APIError"]}, "q2": {sol: [None], argon: ["APIError"]}}, {"q1", "q2"})
             assert titles == [both, one + "google/gemini-4-argon"], titles
             assert "Questions: q1." in opened[0][1] and "Questions: q2." in opened[1][1], opened
-            # the question it worked on failed later: that answer still shows the model is alive
-            # only when its question went through, so a lone miss beside it is told
+            # an answer on a question that failed later still shows the model is alive
             lines, titles = tell({"q1": {sol: [None], argon: [None]}, "q2": {sol: [None], argon: ["APIError"]}}, {"q2"})
-            assert titles == [one + "google/gemini-4-argon"], titles
+            assert lines == [] and titles == [], (lines, titles)
             lines, titles = tell(
                 {"q1": {sol: ["APIError"], argon: ["APIError"], terra: [None]}, "q2": {sol: ["APIError"], argon: [None], terra: [None]}},
                 {"q1", "q2"},
@@ -2425,6 +2429,10 @@ def check_scorecard() -> None:
     assert [s.name for s in setups.SETUPS] == [f"s{i + 1}" for i in range(len(setups.SETUPS))]
     assert setups.COMPARED_FROM in setups.from_("s2") and setups.from_("s4")[0] == "s4"
     assert setups.current().name == setups.SETUPS[-1].name
+    # a change that alters forecasts adds its entry here and its row to JUDGING.md
+    judging_text = (Path(__file__).resolve().parents[1] / "JUDGING.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| (s\d+) \|", judging_text, re.M)
+    assert rows == [s.name for s in setups.SETUPS], rows
     assert setups.current(datetime(2026, 11, 2, tzinfo=timezone.utc)).name == "s3"
     idle = "\n".join(main.run_report([], [], main.ResearchHealth(), []))
     assert f"- Setup: {setups.describe(setups.SETUPS[-1])}." in idle, idle
@@ -2983,7 +2991,10 @@ def check_tool_census() -> None:
     assert "polymarket" in by_type["server_tool_use"][0]["input"], trace
     assert [b.get("results") for b in by_type["web_search_tool_result"]] == [2, None, 0], trace
     assert by_type["web_search_tool_result"][1]["error_code"] == "max_uses_exceeded", trace
-    assert by_type["web_fetch_tool_result"][0]["result_type"] == "web_fetch_result", trace
+    # when the page was read, which tells a live page from a stored copy
+    assert by_type["web_fetch_tool_result"] == [{
+        "type": "web_fetch_tool_result", "result_type": "web_fetch_result",
+        "retrieved_at": "2026-10-30T12:00:00Z"}], trace  # fmt: skip
     assert by_type["code_execution_tool_result"] == [{
         "type": "code_execution_tool_result", "result_type": "code_execution_result", "return_code": 1,
         "stdout": "Server tool use limit exceeded", "stderr": ""}], trace  # fmt: skip

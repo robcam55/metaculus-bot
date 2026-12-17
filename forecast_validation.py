@@ -17,6 +17,10 @@ import spend
 from forecasting_tools import DatePercentile, GeneralLlm, Percentile, PredictedOptionList
 
 
+class NoReply(ValueError):
+    """A forecaster's reply with no finished answer in it: cut off, or blank."""
+
+
 @contextmanager
 def completed_reply(role: str) -> Iterator[None]:
     """Check after invocation so a cutoff doesn't trigger a new model retry loop."""
@@ -27,14 +31,14 @@ def completed_reply(role: str) -> Iterator[None]:
             "length", "max_tokens", "max_output_tokens", "pause_turn", "refusal",
             "tool_calls", "function_call", "content_filter", "safety", "error", "incomplete",
         }:
-            raise ValueError(f"Incomplete {role} reply ({reason})")
+            raise (NoReply if role == "forecast" else ValueError)(f"Incomplete {role} reply ({reason})")
 
 
 async def invoke(forecaster: GeneralLlm, prompt: str) -> str:
     with completed_reply("forecast"):
         reply = await forecaster.invoke(prompt)
     if not isinstance(reply, str) or not reply.strip():
-        raise ValueError("Empty forecast reply")
+        raise NoReply("Empty forecast reply")
     return reply
 
 
@@ -81,10 +85,9 @@ def binary_block(reasoning: str) -> str:
     lines = [line.replace("**", "").strip() for line in _lines(reasoning)]
     answers = [_PROB.fullmatch(line) or _VARIANT.fullmatch(line) for line in lines]
     earlier = [match for match in answers[:-1] if match]
-    if earlier and (
-        not answers[-1]
-        or any(not math.isclose(_stated(match), _stated(answers[-1]), abs_tol=1e-9) for match in earlier)
-    ):
+    if earlier and not answers[-1]:
+        raise ValueError("The final binary answer isn't the last line")
+    if any(not math.isclose(_stated(match), _stated(answers[-1]), abs_tol=1e-9) for match in earlier):
         raise ValueError("Multiple final binary answers")
     return lines[-1]
 

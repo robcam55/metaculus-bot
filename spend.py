@@ -516,7 +516,7 @@ def log_trace(text: str, title: str = "Research trace", longest: int = 400) -> N
             entry["results"] = len(content)
         elif isinstance(content, dict):
             entry["result_type"] = content.get("type")
-            for name in ("error_code", "return_code"):
+            for name in ("error_code", "return_code", "retrieved_at"):
                 if name in content:
                     entry[name] = content[name]
             for name in ("stdout", "stderr"):

@@ -201,23 +201,27 @@ def extras_silent(questions: list[str], failures: list[str]) -> bool:
 def extra_silent(model: str, questions: list[str], errors: str) -> bool:
     """One extra forecaster that gave no forecast this run while another still answered.
     Until s7 only an annotation on a green run said so: Gemini was missing on 24 of the 29
-    questions from 2026-12-15 to 12-17, and after the first, which lost both models, nothing
-    was told. `errors` counts error types, never a key. One issue per model and month; like
-    extras_silent it counts only while open."""
+    questions from the first failure (2026-12-15) to 12-17, and after that first one, which
+    lost both models and opened extras_silent's issue, nothing was told. `errors` counts
+    error types, never a key. One issue per model and month; like extras_silent it counts
+    only while open."""
     return raise_alert(
         f"An extra forecaster returned no forecasts: {model.removeprefix('openrouter/')} ({_month()})",
         f"{len(questions)} question(s) in one run were forecast without `{model}`"
         f" (`EXTRA_FORECASTERS`, on your own OpenRouter key): every forecast asked of it failed"
         f" ({errors}), while another extra forecaster still answered.\n\n"
         f"Questions: {', '.join(questions)}.{_run_link()}\n\n"
-        "The forecasts still posted, with one voice fewer, and the run stays green on purpose."
+        "These forecasts still posted, with fewer voices, and this alone never turns a run red."
         " Check the key's credit at openrouter.ai first: each call reserves the price of its"
-        " longest allowed reply, so a low balance refuses the dearer model while the cheaper"
-        " one still answers. Otherwise the model's id may no longer be served, or its provider"
-        " is down. The run's log and the \"Extra forecaster\" table on its page show each"
-        " failure. If it was one passing error, the next run's table shows the model working"
-        " again. Leave this issue open until it answers, then close it: if it stops again, a"
-        " new issue opens.",
+        " longest allowed reply while it runs, so a low balance can refuse one model while"
+        " another still answers. Otherwise the model's id may no longer be served, or its"
+        " provider is down. Some errors aren't about credit: ValueError and ValidationError"
+        " mean the model answered but its answer couldn't be read, NoReply that the reply was"
+        " cut off or blank. A failure of the parser, on your Anthropic key, counts here too."
+        " The run's log shows each failed call. If it was one passing error, the \"Extra"
+        " forecaster\" table of the next run that forecasts a question shows the model working"
+        " again (most runs forecast none and have no such table). Leave this issue open until"
+        " it answers, then close it: if it stops again, a new issue opens.",
         open_only=True,
     )
 
@@ -265,8 +269,9 @@ def research_degraded(bad: int, window: int, reasons: str) -> bool:
     return raise_alert(
         f"Research is degraded ({_week()})",
         f"{bad} of the last {window} research reports on your Anthropic key came back degraded"
-        f" ({reasons}). Forecasts still went out on AskNews and whatever search found, and the"
-        " run stays green on purpose. Read the reports and the tools part of each Spend line"
+        f" ({reasons}). Questions go out on AskNews and whatever search found, some after"
+        " waiting one run for a second try, and the run stays green on purpose. Read the"
+        " reports and the tools part of each Spend line"
         " in the run's log. RESEARCH_TOOLS changes the tool setting without a code change"
         " (README, the variables table). This issue opens at most once a week; close it"
         " whenever.",
