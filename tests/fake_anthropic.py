@@ -97,7 +97,8 @@ def link(number: int, url: str = "https://source.example/data?from=2020", name: 
 
 def reply(*blocks, stop: str = "end_turn", usage: dict | None = None, container: str | None = None, **how) -> dict:
     """One scripted reply. `how`: `fail` (an error event after this many blocks), `stall` (seconds
-    of silence after this many blocks), `status` (an HTTP error instead of a reply)."""
+    of silence after this many blocks), `close` (the connection ends after this many blocks),
+    `status` (an HTTP error instead of a reply)."""
     flat: list[dict] = []
     for block in blocks:
         flat += block if isinstance(block, list) else [block]
@@ -202,8 +203,12 @@ def events(answer: dict):
     if answer.get("fail") == -1:
         yield "error", {"error": {"type": "overloaded_error", "message": "Overloaded"}}
         return
+    if answer.get("close") == -1:
+        return
     yield "message_start", {"message": message}
     for index, block in enumerate(answer["blocks"]):
+        if answer.get("close") == index:
+            return
         if answer.get("fail") == index:
             yield "error", {"error": {"type": "overloaded_error", "message": "Overloaded"}}
             return

@@ -41,7 +41,12 @@ def _append(record: dict) -> None:
     path = Path(os.environ["SUBMISSION_LOG"])
     data = json.dumps(record, allow_nan=False, separators=(",", ":")).encode()
     line = _cipher().encrypt(data)
-    with path.open("ab") as out:
+    with path.open("ab+") as out:
+        # A run stopped in the middle of a line leaves no line break, and would take this one too
+        if out.tell():
+            out.seek(-1, os.SEEK_END)
+            if out.read(1) != b"\n":
+                out.write(b"\n")
         out.write(line + b"\n")
     # A per-run recovery copy is independent of the cumulative cache.
     with Path(f"{path}.updated").open("ab") as delta:

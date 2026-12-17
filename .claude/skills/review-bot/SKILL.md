@@ -103,6 +103,10 @@ Forecaster keys (`R<report>:F<forecaster>`) and their predictions are in that tr
 `forecasters`; a key identifies a forecaster across questions, so it is what to use when
 naming a repeat outlier.
 
+A forecaster whose `Model:` line ends in `-agent` is the bot's second forecaster. It did its
+own research, which the research section doesn't show, and its forecast is half of what was
+posted: the other forecasters are pooled first, then averaged evenly with it.
+
 Also worth asking: did the final prediction match where the reasoning pointed, and did the bot
 answer the question the resolution criteria actually asked?
 

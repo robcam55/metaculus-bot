@@ -296,7 +296,7 @@ def _anthropic_tokens(model: str, prompt: int, completion: int, reads: int, writ
         row = litellm.model_cost.get(model.removeprefix("anthropic/")) or {}
         base, output = row.get("input_cost_per_token"), row.get("output_cost_per_token")
         if base and output:
-            read = row.get("cache_read_input_token_cost") or base * 0.1
+            read = row.get("cache_read_input_token_cost") or base * (0.05 if "opus-5-5" in model else 0.1)
             write = row.get("cache_creation_input_token_cost") or base * 1.25
             return (prompt - reads - writes) * base + reads * read + writes * write + completion * output
     costs = litellm.cost_per_token(model=model, prompt_tokens=prompt, completion_tokens=completion)

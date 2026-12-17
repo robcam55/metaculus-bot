@@ -123,4 +123,4 @@ jobs:
           TRIAL_EXTRA_FORECASTERS: ${{ inputs.extra }}
           TRIAL_RESEARCH_TOOLS: ${{ inputs.research_tools }}
           TRIAL_AGENT: ${{ inputs.agent }}
-          TRIAL_RAW_TRACE: "true" # logs each research reply's block types, tool inputs and the first 400 characters code printed; Test Bot only
+          TRIAL_RAW_TRACE: "true" # logs each research reply's block types, tool inputs and the first 400 characters code printed (1,500 for the second forecaster's); Test Bot only

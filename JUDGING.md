@@ -39,7 +39,7 @@ from the dated list in `setups.py`. From s6 on, each forecast's summary names it
 | s4 | 2026-11-04 17:03 | Research tools called directly ([#17](https://github.com/robcam55/metaculus-bot/pull/17)) |
 | s5 | 2026-11-09 00:10 | Empty web research waits once for the next run ([#20](https://github.com/robcam55/metaculus-bot/pull/20)) |
 | s6 | 2026-12-13 04:13 | Outcome checks, validated answers and the split research trial ([#33](https://github.com/robcam55/metaculus-bot/pull/33)) |
-| s7 | when [#35](https://github.com/robcam55/metaculus-bot/pull/35) merged | Number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted |
+| s7 | 2026-12-17 16:19 | Number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted ([#35](https://github.com/robcam55/metaculus-bot/pull/35)) |
 
 ## Rules for every change
 
@@ -162,20 +162,28 @@ the plan Rob approved on 2026-12-17 had it ship that week.
 **J. The second forecaster (`agent_forecaster.py`).** Claude's proposal of 2026-12-17, written
 before it ran on any live question; Rob hasn't ratified it. Whether its forecasts count is his
 decision. These rules say what to tell him.
-- The silent run. At 20 questions, recommend going on if at least 18 were answered, none ran
-  past its time limit without being stopped, and the average cost was $0.90 or less. Its
-  scores don't decide this: 20 questions can't see a gain of 3 points.
+- The silent run. At 20 questions, recommend going on if at least 18 were answered and none
+  ran past its time limit without being stopped. The run page gives both. A question counts if
+  it cost something or the bot posted it. Its scores don't decide this: 20 questions can't see
+  a gain of 3 points.
+- What it costs is for Rob to weigh, so give it to him by the month: the silent run's average
+  times 170 questions, or 240 in a month with three MiniBench rounds, on top of the $70 or $99
+  the other Claude calls cost. If the average is above $1.25 a question, show him smaller limits
+  and their cost beside it.
 - The sealed test of 2026-12-17: 72 questions answered by the audit's own agents before any of
   them resolved (`forward/PROTOCOL.md` in the December audit's folder on Rob's PC). Recommend
   against the blend only if the even average scores clearly worse than what the bot posted
   (rule 3). About 60 have resolved by 12-27; that reading is partial, and the final one comes
-  after 2027-01-08.
+  after 2027-01-08. Those agents could load web data straight into their code, and did on 61 of
+  the 72. This forecaster can't unless `:both` is on, so it may do less well than that score.
 - Once it counts, under a setup of its own (rule 4). Read the "Second forecaster" table, which
   pairs the even average with the panel on the same questions, at 60 and again at 120
   questions. Recommend turning it off only if the average is clearly worse. A gain of 3 points
   won't show at 60, where the difference is known to about ±2.5.
 - The by-setup rows and the leaderboard don't decide it (rule 5).
-- Rule D reads the panel's own forecast, blended or not, so it goes on as before.
+- Rules A to D judge the panel. So the scorecard leaves blended questions out of A's and B's
+  rows and out of D's rows for the posted aggregate, and C and the rest of D read the panel's
+  own forecasts.
 
 ## Recording verdicts
 

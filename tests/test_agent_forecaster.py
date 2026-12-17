@@ -56,6 +56,14 @@ def heights(distribution):
     return np.array([p.percentile for p in distribution.get_cdf()])
 
 
+def silent(count, cost=0.5, **more):
+    """The private log's records of this many answered silent questions, as silent_runs gives them."""
+    return [
+        {"mode": "silent", "requests": 2, "cost": cost, "seconds": 100.0 + n, "payload": {"probability_yes": 0.5}, **more}
+        for n in range(count)
+    ]
+
+
 class Conversation(unittest.TestCase):
     """Whole runs through the real library, streaming from a server on this machine."""
 
@@ -158,12 +166,18 @@ class Conversation(unittest.TestCase):
         run, fake, _ = self.go(reply(*page, text("About 60%, I think.")), reply(text("Probability: 60%")))
         self.assertEqual((run.value, run.reminders), (0.6, ["unreadable"]))
         self.assertIn("can't be read", fake.requests[1]["messages"][-1]["content"])
-        # Unreadable twice: no forecast
-        run, fake, _ = self.go(reply(*page, text("No idea.")), reply(text("Still none.")))
+        # Unreadable twice: no forecast, and the log and the run keep what it wrote
+        with self.assertLogs(level="WARNING") as logs:
+            run, fake, _ = self.go(reply(*page, text("No idea.")), reply(text("Still none.")))
         self.assertEqual((run.value, run.status, len(fake.requests)), (None, "unreadable answer", 2))
+        self.assertEqual(run.text, "No idea.\n\nAfter a reminder:\n\nStill none.")
+        self.assertIn("It wrote:\nNo idea.", "\n".join(logs.output))
         # No page opened: asked once to open one, and the later answer counts
         run, fake, _ = self.go(reply(*search(1), text("Probability: 60%")), reply(*page, text("Probability: 70%")))
         self.assertEqual((run.value, run.reminders), (0.7, ["no page"]))
+        # A short second answer doesn't cost the report before it
+        self.assertEqual(run.text, "Probability: 60%\n\nAfter a reminder:\n\nProbability: 70%")
+        self.assertNotIn("Please continue", str(fake.requests))
         # ... once only, and if what comes then can't be read the first answer stands
         run, fake, _ = self.go(reply(*fetch(1, error="url_not_accessible"), text("Probability: 60%")), reply(text("Nothing opens.")))
         self.assertEqual((run.value, run.status, len(fake.requests), run.pages_failed), (0.6, "answered", 2, ["url_not_accessible"]))
@@ -175,13 +189,17 @@ class Conversation(unittest.TestCase):
         for stop in ("max_tokens", "refusal", "model_context_window_exceeded", "stop_sequence", "something_new"):
             run, fake, _ = self.go(reply(*fetch(1), text("Probability: 60%"), stop=stop))
             self.assertEqual((run.value, run.status, len(fake.requests)), (None, f"reply ended early ({stop})", 1))
-        run, _, _ = self.go(reply())
-        self.assertEqual(run.status, "empty reply")
+        # An empty reply can follow a tool's results. It is asked to go on, once
+        run, fake, _ = self.go(reply(), reply(*fetch(1), text("Probability: 60%")))
+        self.assertEqual((run.value, run.reminders), (0.6, ["empty"]))
+        self.assertEqual(fake.requests[1]["messages"][-1], {"role": "user", "content": "Please continue."})
+        run, fake, _ = self.go(reply(), reply(), reply(text("Probability: 60%")))
+        self.assertEqual((run.status, len(fake.requests)), ("empty reply", 2))
         run, fake, _ = self.go(*[reply(*fetch(n), stop="pause_turn") for n in range(9)])
         self.assertEqual((run.status, len(fake.requests)), ("too many pauses", af.MAX_RESUMES + 1))
         run, fake, _ = self.go(*[reply(*fetch(n), link(n), stop="tool_use") for n in range(30)])
         self.assertEqual((run.status, len(fake.requests)), ("too many requests", af.MAX_REQUESTS))
-        dear = {"output_tokens": 80_000}
+        dear = {"output_tokens": 160_000}
         run, fake, _ = self.go(reply(*fetch(1), link(1), stop="tool_use", usage=dear), reply(text("Probability: 60%")))
         self.assertEqual((run.status, len(fake.requests)), ("cost limit", 1))
         # The answer before a reminder outlives the cost limit
@@ -190,7 +208,10 @@ class Conversation(unittest.TestCase):
 
     def test_a_failure_is_tried_once_more(self):
         good = reply(*fetch(1), text("Probability: 60%"))
-        for bad in (reply(*search(1), text("x"), fail=2), reply(fail=-1), error(529, "overloaded_error", "Overloaded"), error(500, "api_error", "x")):
+        for bad in (
+            reply(*search(1), text("x"), fail=2), reply(fail=-1), error(529, "overloaded_error", "Overloaded"), error(500, "api_error", "x"),
+            reply(*search(1), text("x"), close=2), reply(text("x"), close=0), reply(close=-1),
+        ):
             run, fake, ledger = self.go(bad, good)
             self.assertEqual((run.value, len(fake.requests)), (0.6, 2), bad)
             self.assertEqual(fake.requests[0], fake.requests[1])
@@ -201,11 +222,27 @@ class Conversation(unittest.TestCase):
             run, fake, ledger = self.go(final, good)
             self.assertEqual((run.value, len(fake.requests)), (None, 1), final)
             self.assertEqual(sum(ledger.raised.values()), 1)
-        # A cut-off reply costs what had been counted when it broke, and says so
-        run, _, ledger = self.go(reply(*search(1), text("x"), fail=2), good)
-        self.assertTrue(run.cost_is_least)
-        self.assertEqual(len(ledger.calls), 2)
-        self.assertIn("cut off by", ledger.calls[0].stop)
+            self.assertEqual((run.cost, run.cost_is_rough), (0, False))  # a refusal is free
+        # Why a request was refused is in the log, but only for a 400, which can't name the account
+        with self.assertLogs(level="WARNING") as logs:
+            self.go(error(400, "invalid_request_error", "web fetch is not enabled"))
+            self.go(error(401, "authentication_error", "key of Some Organization"))
+        self.assertRegex("\n".join(logs.output), "refused: .*web fetch is not enabled")
+        self.assertNotIn("Some Organization", "\n".join(logs.output))
+
+    def test_what_a_cut_off_reply_cost(self):
+        good = reply(*fetch(1), text("Probability: 60%"))
+        for how in ("fail", "close"):
+            run, _, ledger = self.go(reply(*search(1), text("x" * 4000), text("y"), **{how: 3}), good)
+            self.assertTrue(run.cost_is_rough)
+            self.assertEqual(len(ledger.calls), 2)
+            self.assertIn("cut off by", ledger.calls[0].stop)
+            # What its first event counted, the search and its fee, and the rest by its size
+            counted = 100 * 4e-6 + 2000 * 5e-6 + 10000 * 0.2e-6 + 1 * 20e-6
+            self.assertAlmostEqual(ledger.calls[0].cost, counted + 0.01 + (af.SEARCH_TOKENS + 1000) * 5e-6, delta=0.001)
+        # Nothing had arrived: what it cost isn't known, and the run page says about
+        run, _, _ = self.go(reply(close=-1), good)
+        self.assertTrue(run.cost_is_rough)
 
     def test_an_expired_sandbox(self):
         run, fake, _ = self.go(
@@ -221,7 +258,7 @@ class Conversation(unittest.TestCase):
         run, fake, ledger = self.go(reply(*search(1), *fetch(1), text("Probability: 60%"), stall=(4, 30)), limit=0.6)
         self.assertLess(time.monotonic() - started, 5)
         self.assertEqual((run.value, run.status), (None, "time limit"))
-        self.assertTrue(run.cost_is_least)
+        self.assertTrue(run.cost_is_rough)
         self.assertGreater(run.cost, 0)
         self.assertAlmostEqual(ledger.total(), run.cost)
         for _ in range(40):  # the connection is closed, not left running
@@ -240,6 +277,27 @@ class Conversation(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 5)
         self.assertEqual((run.value, run.status, run.requests), (None, "cancelled", 1))
         self.assertGreater(ledger.total(), 0)
+
+    def test_a_lost_cancel(self):
+        """While a connection is being opened, the network library turns a cancel into a connection
+        error, which is then tried again. The run still ends."""
+        lost = [0]
+
+        async def stubborn(*args):
+            while True:
+                try:
+                    await asyncio.sleep(30)
+                except asyncio.CancelledError:
+                    lost[0] += 1
+                    if lost[0] == 3:
+                        raise
+
+        for how, status in ((dict(limit=0.2), "time limit"), (dict(cancel_after=0.2), "cancelled")):
+            lost[0], started = 0, time.monotonic()
+            with mock.patch.object(af.Agent, "_converse", stubborn), mock.patch.object(af, "CANCEL_AGAIN_S", 0.05):
+                run, _, _ = self.go(reply(), **how)
+            self.assertEqual((run.status, lost[0]), (status, 3))
+            self.assertLess(time.monotonic() - started, 5)
 
     def test_the_run_limits(self):
         question = binary()
@@ -312,12 +370,27 @@ class Brief(unittest.TestCase):
         self.assertNotIn("Chance below range", told)
         self.assertIn("Chance above range: Y%\nPercentile 5: XX", told)
         self.assertIn("plain numbers in $B:", told)
+        self.assertIn("every outcome, including those outside the range", told)
+        self.assertNotIn("outside the range", af.brief(numeric(open_low=False, open_high=False), "Today."))
+        self.assertIn("runs from 0.1 to 2.55.", af.brief(numeric(0.1, 2.5500000000000003), "Today."))
         told = af.brief(numeric(-0.5, 9.5, False, True, steps=10), "Today.")
         self.assertIn("Only whole steps count: 0 to 9 in steps of 1.", told)
 
     def test_options(self):
         told = af.brief(MultipleChoiceQuestion(question_text="Which?", options=["A: one", "B"]), "Today.")
         self.assertIn("- A: one\n- B", told)
+
+    def test_the_instructions_match_the_tools(self):
+        alone, both = (af.Agent("silent", pages).instructions for pages in (False, True))
+        self.assertIn("a Python sandbox without internet access, and a tool", alone)
+        self.assertIn("- The sandbox can't reach the internet.", alone)
+        self.assertIn("a Python sandbox whose code can open pages too, and a tool", both)
+        self.assertIn("- Code in the sandbox can open pages itself with web_fetch", both)
+        self.assertNotIn("can't reach the internet", both)
+        for told in (alone, both):
+            self.assertNotRegex(told, r"<the \w+>")
+            self.assertIn(f"at most {af.MAX_SEARCHES} searches and {af.MAX_PAGES} pages", told)
+            self.assertIn("another bot or person made for this same question", told)
 
     def test_which_questions(self):
         self.assertTrue(af.asks(binary()))
@@ -340,12 +413,18 @@ class Reading(unittest.TestCase):
         self.assertEqual(af.read("Probability: 0%", binary()), 0.01)  # the panel's own limits
         question = MultipleChoiceQuestion(question_text="Which?", options=["Red", "Blue", "None"])
         self.assertEqual(af.read("Report.\n\nRed: 60%\nBlue: 39.5%\nNone: 0.5%", question).to_dict()["Red"] > 0.59, True)
-        for wrong in ("", "Likely.", "Probability: 120%", "Probability: 20%\nBut maybe more."):
+        self.assertEqual(af.read("Probability: 45", binary()), 0.45)
+        self.assertEqual(af.read("Probability: 0.8%", binary()), 0.01)
+        # 0.8 can mean 0.8% or 80%
+        for wrong in ("", "Likely.", "Probability: 120%", "Probability: 20%\nBut maybe more.", "Probability: 0.8", "Probability: 1"):
             with self.assertRaises(ValueError, msg=wrong):
                 af.read(wrong, binary())
         for wrong in ("Red: 60%\nBlue: 40%", "Red: 60%\nBlue: 60%\nNone: 0%", "Red is likely."):
             with self.assertRaises(ValueError, msg=wrong):
                 af.read(wrong, question)
+        # The reminder names the line that can't be read, not an option that is fine
+        with self.assertRaisesRegex(ValueError, r"Only 1 of 3 options .* stopped at 'Blue: <1%'"):
+            af.read("Red: 60%\nBlue: <1%\nNone: 39.5%", question)
 
     def test_a_curve(self):
         question = numeric()
@@ -379,6 +458,7 @@ class Reading(unittest.TestCase):
         question = numeric(unit_of_measure="million")
         bad = {
             "a scale word": answer([f"{v} billion" for v in RISING], 1, 2),
+            "a scale word in brackets": answer([f"{v} (thousand)" for v in RISING], 1, 2),
             "scientific": answer([f"{v}e0" for v in RISING], 1, 2),
             "a range": answer([f"{v}-{v + 1}" for v in RISING], 1, 2),
             "falling": answer(RISING[::-1], 1, 2),
@@ -421,9 +501,38 @@ class Reading(unittest.TestCase):
             one_sided = numeric(0, 100, not closed_low, True)
             curve = heights(af.read(answer([v + 100 for v in RISING], None if closed_low else 0.1, 98), one_sided))
             self.assertAlmostEqual(1 - curve[-1], 0.98, delta=0.02)
-        # The line left out: the bot's own tail rule stands in
-        curve = heights(af.read(answer(RISING), question))
-        self.assertGreater(1 - curve[-1], 0.005)
+        # Left out, or written so that it can't be read: asked for again, not guessed
+        for above in ("~30", "<1", "2–4", "negligible"):
+            with self.assertRaisesRegex(ValueError, f"can't be read: 'Chance above range: {above}%'"):
+                af.read(answer(RISING, 1, above), question)
+        with self.assertRaises(ValueError) as left_out:
+            af.read(answer(RISING, 1), question)
+        self.assertTrue(str(left_out.exception).endswith('a line "Chance above range: Y%", with one plain percentage'))
+        with self.assertRaisesRegex(ValueError, '"Chance below range: Y%"'):
+            af.read(answer(RISING), question)
+        # A value on an open bound is inside the range
+        curve = heights(af.read(answer([0, 0, 0, 1, 2, 3, 5, 8, 12, 20, 30], 1, 0), question))
+        self.assertLess(curve[0], 0.02)
+        self.assertGreater(curve[1], 0.15)
+
+    def test_a_very_sure_answer(self):
+        """What one step may not hold goes to the steps beside it, not over the whole range."""
+        question = numeric(0, 100)
+        curve = af.read(answer([round(41.1 + 0.02 * n, 2) for n in range(11)], 0, 0), question)
+        steps = np.diff(heights(curve))
+        self.assertGreater(steps[81:84].min(), 0.17)  # 40.5 to 42
+        self.assertGreater(steps[80:85].sum(), 0.87)
+        legal(self, heights(curve), question)
+        # Two likely values keep their own weight
+        curve = af.read(answer([20] * 7 + [70] * 4, 0, 0), question)
+        steps = np.diff(heights(curve))
+        self.assertGreater(steps[36:44].sum(), 0.5)
+        self.assertGreater(steps[136:144].sum(), 0.25)
+        self.assertLess(steps[60:120].max(), 0.01)
+        legal(self, heights(curve), question)
+        # An answer within the limit is left as it was read
+        plain = af.read(answer(RISING, 1, 2), question)
+        self.assertEqual(len(plain.declared_percentiles), 13)
 
     def test_every_shape_of_question(self):
         rng = random.Random(7)
@@ -503,7 +612,7 @@ class Blend(unittest.TestCase):
 
 
 class Choosing(unittest.TestCase):
-    def mode(self, wanted, testing=False, route="anthropic", counts=False, recorded=0):
+    def mode(self, wanted, testing=False, route="anthropic", counts=False, recorded=()):
         return af.choose(wanted, testing=testing, route=route, counts=counts, recorded=recorded)
 
     def test_every_doubt_is_off_or_silent(self):
@@ -516,29 +625,43 @@ class Choosing(unittest.TestCase):
         self.assertEqual(self.mode("Silent:both"), af.Choice("silent", True))
         self.assertEqual(self.mode("silent", route="openrouter").mode, "off")
         self.assertEqual(self.mode("silent", recorded=None).mode, "off")
-        self.assertEqual(self.mode("silent", recorded=af.SILENT_QUESTIONS - 1).mode, "silent")
-        done = self.mode("silent", recorded=af.SILENT_QUESTIONS)
+        self.assertEqual(self.mode("silent", recorded=silent(19)).mode, "silent")
+        log = [*silent(18), *silent(1, cost=1.5, seconds=600.4, payload=None), *silent(1)]
+        done = self.mode("silent", recorded=log)
         self.assertEqual((done.mode, done.warn), ("off", False))
+        self.assertIn("complete: 19 of 20 questions answered, $0.55 a question, the longest 600 seconds.", done.note)
 
     def test_blend_needs_a_setup_that_counts_it(self):
         choice = self.mode("blend")
         self.assertEqual((choice.mode, choice.warn), ("silent", True))
-        self.assertEqual(self.mode("blend", recorded=af.SILENT_QUESTIONS).mode, "off")
         self.assertEqual(self.mode("blend", counts=True, recorded=None).mode, "blend")
         self.assertEqual(self.mode("blend", testing=True, recorded=None).mode, "blend")
-        # Rob hasn't said yes to the blend: no setup counts it yet
-        self.assertFalse(any(setup.agent for setup in setups.SETUPS))
+        # Once the silent run is over, a blend that doesn't count is a fault, and says where
+        choice = self.mode("blend", recorded=silent(20))
+        self.assertEqual((choice.mode, choice.warn), ("off", True))
+        self.assertIn("setups.py doesn't have agent=True", choice.note)
+
+    def test_a_later_setup_keeps_the_blend(self):
+        """Only the last setup counts. One added for another change has to repeat agent=True, or
+        the blend quietly stops. If stopping it is the point, change this test."""
+        counted = [setup.agent for setup in setups.SETUPS]
+        self.assertEqual(counted, sorted(counted))
 
     def test_counting_silent_questions(self):
         records = [
             {"version": 1, "question_id": 1},
-            {"agent": {"mode": "silent", "requests": 3}},
-            {"agent": {"mode": "silent", "requests": 1, "payload": None}},
-            {"agent": {"mode": "silent", "requests": 0}},
-            {"agent": {"mode": "blend", "requests": 3}},
-            {"agent": None},
+            {"agent": {"mode": "silent", "requests": 3, "cost": 0.9, "payload": {"probability_yes": 0.5}}},
+            {"agent": {"mode": "silent", "requests": 1, "cost": 0.2, "payload": None}},
+            # Anthropic was down for the panel too: not posted, and asked again by the next run
+            {"posted_at": None, "agent": {"mode": "silent", "requests": 2, "cost": 0.0}},
+            # The panel's was posted, so this one is missing: refused, or too late in its run
+            {"posted_at": "2026-12-18T01:00:00Z", "agent": {"mode": "silent", "requests": 1, "cost": 0.0}},
+            {"posted_at": "2026-12-18T01:00:00Z", "agent": {"mode": "silent", "requests": 0, "cost": 0}},
+            {"posted_at": "2026-12-18T01:00:00Z", "agent": {"mode": "blend", "requests": 3, "cost": 0.9}},
+            {"posted_at": "2026-12-18T01:00:00Z", "agent": None},
         ]
-        self.assertEqual(af.silent_count(records), 2)
+        self.assertEqual([a["cost"] for a in af.silent_runs(records)], [0.9, 0.2, 0.0, 0])
+        self.assertEqual(af.silent_so_far(af.silent_runs(records)), "1 of 4 questions answered, $0.28 a question, the longest 0 seconds")
 
 
 class Quiet(unittest.TestCase):
@@ -564,19 +687,86 @@ class Quiet(unittest.TestCase):
 class RunPage(unittest.TestCase):
     def test_rows(self):
         self.assertEqual(af.page([], "off"), [])
-        self.assertIn("12 questions were in the private log", "\n".join(af.page([], "silent", 12)))
+        page = "\n".join(af.page([], "silent", silent(12)))
+        self.assertIn("- 12 questions were in the private log before this run (12 of 12 questions answered, $0.50 a question, the longest 111 seconds). It stops by itself at 20.", page)
+        self.assertIn("- 0 questions were in the private log before this run. It stops", "\n".join(af.page([], "silent", [])))
         good = af.Run("https://www.metaculus.com/questions/77/", "answered", 0.63, panel=0.5, seconds=200, cost=0.7, requests=3, searches=4, pages=2)
-        bad = af.Run("https://www.metaculus.com/questions/78/", "time limit", seconds=600, cost=0.5, cost_is_least=True, requests=2, pages_failed=["x"])
+        bad = af.Run("https://www.metaculus.com/questions/78/", "time limit", seconds=600, cost=0.5, cost_is_rough=True, requests=2, pages_failed=["x"])
         late = af.Run("https://www.metaculus.com/questions/79/", "not started: too late in the run")
-        page = "\n".join(af.page([good, bad, late], "silent", 3))
+        page = "\n".join(af.page([good, bad, late], "silent", silent(3)))
         self.assertIn("| [77](https://www.metaculus.com/questions/77/) | answered | 63.0% | 50.0% | 4 | 2 | 0 | 200s | $0.70 |", page)
-        self.assertIn("| time limit | - | - | 0 | 0 (+1 failed) | 0 | 600s | at least $0.50 |", page)
-        self.assertIn("1 of 3 gave a forecast. $1.20 in all, $0.60 and 400 seconds a question.", page)
+        self.assertIn("| time limit | - | - | 0 | 0 (+1 failed) | 0 | 600s | about $0.50 |", page)
+        self.assertIn("1 of 3 gave a forecast. About $1.20 in all, $0.60 and 400 seconds a question.", page)
+        good.blended = True
+        page = "\n".join(af.page([good, late], "blend"))
+        self.assertIn("- 1 of 2 gave a forecast. 1 went into what was posted. $0.70 in all", page)
+        self.assertIn("or the panel's alone where it gave none", page)
         numbers = af.read(answer(RISING, 1, 2), numeric())
         self.assertRegex(af.short(numbers), r"^2\d\.\d+ / 4\d\.?\d* / 6\d\.\d+$")
         # a level beyond an open end is shown as beyond it, not as the end itself
         curve = [af.Percentile(value=10.0, percentile=0.02), af.Percentile(value=80.5, percentile=0.13)]
         self.assertEqual([af._level(curve, p) for p in (0.01, 0.13, 0.5)], ["<10", "80.5", ">80.5"])
+
+
+class Documents(unittest.TestCase):
+    """What the README says, the workflows pass on, and the scorecard leaves out."""
+
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_the_limits_are_the_readmes(self):
+        section = (self.ROOT / "README.md").read_text(encoding="utf-8").split("\n## Second forecaster\n")[1].split("\n## ")[0]
+        section = " ".join(section.split())
+        at_once = {4: "Four"}[af.AT_ONCE]
+        for said in (
+            f"{af.MAX_SEARCHES} searches, {af.MAX_PAGES} pages of up to {af.PAGE_TOKENS:,} tokens each",
+            f"{af.MAX_LINKS} addresses it worked out itself", f"No request starts after ${af.COST_LIMIT:.2f}",
+            f"cut off after {af.TIME_LIMIT_S // 60} minutes", f"{at_once} questions run at once",
+            f"none starts later than {af.LAST_START_S // 60} minutes into a run", f"holds {af.SILENT_QUESTIONS} questions",
+            f"once {af.QUIET_AFTER} questions in a row",
+        ):
+            self.assertIn(said, section)
+        self.assertEqual(af.MAX_REQUESTS, 16)  # not in the README: the cost and time limits come first
+
+    def test_the_settings_reach_the_bot(self):
+        folder = self.ROOT / ".github" / "workflows"
+        self.assertIn("AGENT_MODE: ${{ vars.AGENT_MODE }}", (folder / "run_bot_on_tournament.yaml").read_text(encoding="utf-8"))
+        tester = (folder / "test_bot.yaml").read_text(encoding="utf-8")
+        self.assertIn("TRIAL_AGENT: ${{ inputs.agent }}", tester)
+        options = tester.split("\n      agent:\n")[1].split("\n\n")[0]
+        self.assertRegex(options, r'default: "off"\s*$')
+
+    def test_the_scorecard_is_about_the_panel(self):
+        import scorecard
+
+        def lines(*more):
+            panel = [f"{p}%\nModel: {OPUS}\nSetup: s7" for p in (60.0, 70.0, 80.0)]
+            return [{"prediction": words} for words in (*panel, "75.0%\nModel: openrouter/openai/gpt-6.1-sol", *more)]
+
+        def question(forecasters, p):
+            return {
+                "question_type": "binary", "project_name": "MiniBench", "resolution": "yes",
+                "forecast": {"probability_yes": p}, "scores": {"spot_peer_score": 4.0}, "forecast_time": "2026-12-29T12:00:01Z",
+                "traces": [{"run_time": "2026-12-29T12:00:05Z", "forecasters": forecasters}],
+            }
+
+        plain = question(lines(), 0.725)
+        blended = question(lines(f"20.0%\nModel: {af.LABEL}"), 0.4625)
+        self.assertEqual(scorecard._members(blended), scorecard._members(plain))
+        self.assertEqual((scorecard._blended(plain), scorecard._blended(blended)), (False, True))
+        self.assertEqual(scorecard.setup(blended), "s7")
+        # The posted average isn't the panel's aggregate, so it has no part in rule D's rows
+        told = "\n".join(scorecard.members([plain]))
+        self.assertIn("| Posted aggregate − anthropic/claude-opus-5.5-only aggregate | 1 |", told)
+        both = "\n".join(scorecard.members([plain, blended]))
+        self.assertIn("| Posted aggregate − anthropic/claude-opus-5.5-only aggregate | 1 |", both)
+        self.assertIn("| openai/gpt-6.1-sol − anthropic/claude-opus-5.5 | 2 |", both)
+        self.assertNotIn("-agent", both)
+        # Nor in what rules A and B compare, which are about the panel's changes
+        self.assertIn("- s4 on: MiniBench 1 at", "\n".join(scorecard.rule_a([plain, blended])))
+        self.assertIn("- s2 on: 1 resolved: mean forecast 72%", "\n".join(scorecard.binary_by_setup([plain, blended])))
+        rows = "\n".join(scorecard.setups([plain, blended]))
+        self.assertIn("| s4 on | binary | 1 |", rows)
+        self.assertIn("| s7 | binary | 2 |", rows)
 
 
 if __name__ == "__main__":

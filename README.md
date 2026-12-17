@@ -88,9 +88,11 @@ as proxies under the existing [judging rules](JUDGING.md).
 
 **Storage.** The tournament workflow appends authenticated encrypted records to
 `submissions.fernet`. They contain IDs, times, commit, research settings, check
-summaries, model IDs, submitted probabilities, scales and model-removal alternatives.
-Question prose, model replies and credentials are excluded from this log. The existing
-workflow logs and posted comments have their own visibility.
+summaries, model IDs, submitted probabilities, scales and model-removal alternatives. Where
+the second forecaster ran they also hold its status, time, cost, counts and forecast, and the
+panel's own forecast when the two were averaged. Question prose, model replies and
+credentials are excluded from this log. The existing workflow logs and posted comments have
+their own visibility.
 
 Prefer setting a stable random `SUBMISSION_LOG_KEY` repository **secret** before the
 first run. Otherwise the bot derives a separate encryption key from `METACULUS_TOKEN`.
@@ -353,7 +355,8 @@ That is an estimate: nothing has been measured on the live bot.
 | `silent` | It forecasts beside the panel and the bot posts what it would have posted anyway. Its forecast goes to the run page and the private log. It stops by itself once the log holds 20 questions. |
 | `blend` | The bot posts the even average of the panel's forecast and its own. Until the current setup in `setups.py` says `agent=True`, this acts as `silent`. |
 
-`:both` after either (`silent:both`) also lets its code open pages. It runs on
+`:both` after either (`silent:both`) also lets its code open pages, for data files and long
+tables. Pages opened that way can go past the limit of 10 below. It runs on
 `ANTHROPIC_API_KEY` only, never on Metaculus's credits, and never in the Metaculus Cup. A
 mistyped value turns it off with an annotation and doesn't stop the bot.
 
@@ -362,9 +365,11 @@ date, and AskNews's headlines as leads to check. Never the panel's web research,
 forecasts or the question's address. It can't open metaculus.com.
 
 **What one question may use.** 8 searches, 10 pages of up to 25,000 tokens each, code, and 8
-addresses it worked out itself. No request starts after $1.50, and it is cut off after 10
-minutes. Four questions run at once, and none starts later than 25 minutes into a run. The
-audit put a question at about $0.67. Its first three on the Test Bot
+addresses it worked out itself. A PDF comes whole, however long it is. The searches and pages
+start over after a reminder. No request starts after $3.00, and it is cut off after 10
+minutes. A request that has started can still finish, so one question can cost about $6.50 at
+the very most, or $9 with long PDFs. Four questions run at once, and none starts later than 25
+minutes into a run. The audit put a question at about $0.67. Its first three on the Test Bot
 ([2026-12-17](https://github.com/robcam55/metaculus-bot/actions/runs/50079629942)) cost $0.42,
 $1.00 and $1.21 and took 21 to 142 seconds.
 
@@ -375,21 +380,25 @@ before a question closes, and an issue opens once 3 questions in a row went out 
 
 **What silent mode does change.** Runs take longer. A question's forecast and comment go out
 first, but the run then waits for this forecaster, so a second tournament's questions and the
-next run can start up to about 10 minutes later.
+next run can start up to about 10 minutes later, or about 35 minutes into a run with many
+questions.
 
 **The logs are public.** They get its search words, the addresses it opened, counts, and its
-final report and answer, never a page's text. The Test Bot's trace is the exception: it
-prints the first 1,500 characters its code printed, which can be page text.
+reports and answers, readable or not, never a page's text. The Test Bot's trace is the
+exception: it prints the first 1,500 characters its code printed, which can be page text.
 
 **Trying it.** `Actions → Test Bot → Run workflow` with "Who pays" `own-key` and an "agent"
 option. It shows up under "The second forecaster" on the run page.
 
-**After the silent run.** Claude's proposed line for going further: at least 18 of the 20
-questions answered, none past its time limit without being stopped, and an average cost of
-$0.90 or less.
+**After the silent run.** The run page says when it is complete, with how many questions were
+answered, the average cost and the longest time. A question counts if it cost something or the
+bot posted it, so an outage doesn't use the run up. Then set `AGENT_MODE` to `off`: the count is
+kept in the private log, and losing that log would start it over. What Claude proposes to tell
+Rob from it is rule J in [JUDGING.md](JUDGING.md).
 
 **Making it count** is Rob's decision, and takes a pull request:
 1. A new setup in `setups.py` with `agent=True`, and its row in [JUDGING.md](JUDGING.md).
+   Every setup after it must repeat `agent=True`, or the blend stops (a test checks).
 2. A higher monthly limit on the key. The Claude calls cost about $70 in a month of 170
    questions now, and about $99 in one with three MiniBench rounds (240 questions). At the
    first practice run's $0.88 a question, this forecaster adds $150 and $211. The silent
@@ -754,7 +763,7 @@ The main architectural choices and the reasons behind them. Each links to where 
   - **Why averaged half and half, not a sixth member or a replacement.** The yes/no average drops the highest and lowest of the panel's answers, and the audit's test agents were one of those on 22 of 31 questions. An even average never scores below the mean of its two parts, so it gains even if the agent is only as good as the panel.
   - **Why it can't count by a setting alone.** A repository variable changes without a review or a record, and the scorecard groups forecasts by the setups in `setups.py`. So `AGENT_MODE=blend` also needs an entry there, which is a pull request.
   - **Why Anthropic's own library, beside `forecasting-tools`.** A question takes several requests in one conversation, with the model's thinking passed back unchanged, pauses to resume and a running cost. The package's wrapper hides those parts. `anthropic` is pinned to one exact version.
-  - **Why silent first, and why it stops at 20.** The audit's test agents ran in Claude Code with other tools. How often this one fails, how long it takes and what it costs inside the bot aren't known, and 20 questions (about $13 to $18) show that. They can't show whether it forecasts better. The evidence for that is a sealed test: 72 live questions from 12-13 to 12-16, answered by the audit's agents before any resolved.
+  - **Why silent first, and why it stops at 20.** The audit's test agents ran in Claude Code with other tools. How often this one fails, how long it takes and what it costs inside the bot aren't known, and 20 questions (about $13 to $18) show that. They can't show whether it forecasts better. The evidence for that is a sealed test: 72 live questions from 12-13 to 12-16, answered by the audit's agents before any resolved. Those agents could load web data straight into their code, and did on 61 of the 72. This one's code has no internet access unless `:both` is on, so it may do less well than that test shows.
 
   — Rob's go-ahead of 2026-12-17 in chat ("Build it"), to the [December audit](https://claude.ai/artifact/7u8Ls1kiZH2fzkJPRWzjP2)'s plan: build it switched off, run it silently on about 20 questions, score the sealed test, and ask him again before its forecasts count. Claude's choices, not otherwise ratified: the model and its effort, the prompt, the tools and every limit, what it is told, posting the panel's forecast alone after a failure or a refusal, the 25-minute and 10-minute cutoffs, the test for going further, and the second key (`agent=True`) in `setups.py`.
 - **New Claude models flagged daily, never switched to automatically (`model_watch.py`).** Rob asked on 2026-10-28 to evaluate each new Claude release so the bot doesn't fall behind, by auto-update or at least a notice. A notice was chosen over an automatic switch for four reasons. Anthropic's model ids are fixed versions with no "latest" alias. Haiku 5.5 and Sonnet 5.5 each rejected a setting the bot sent, which would have failed every question until fixed. A new tier can cost far more (Fable 5.1 is 2.5 times Opus 5.5). And litellm must know a new model's price before the spend figures work. The check lists models through Anthropic's Models API, which costs nothing, and opens one issue per model released after 2026-10-28. The Test Bot's trial inputs let a new model be tried on bot-testing-area questions, which the rules allow, before a switch. Quality isn't judged by backtests, because a newer model may have seen the outcomes in training. In [#13](https://github.com/robcam55/metaculus-bot/pull/13).

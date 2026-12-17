@@ -203,6 +203,12 @@ class ScoreTests(unittest.TestCase):
         lines = scoring.report([q1], [blended])
         self.assertIn(f"| Both | all | 1 | 0 | {alone:+.2f} | {even:+.2f} |", lines)
         self.assertIn("| Fall 2026 | control | all | A | 1 | +69.31 |", lines)
+        # Without a panel forecast that can be read there is nothing to pair it with
+        for panel in ({"probability_yes": 1.0}, {"x": 1}):
+            lines = "\n".join(scoring.report([q1], [{**blended, "panel": panel}]))
+            self.assertIn("invalid panel forecast (1)", lines)
+            self.assertNotIn("Second forecaster", lines)
+            self.assertNotIn("| all | A |", lines)
 
         # Numbers are scored at half the rate, on the realized bin
         q, r = pair(3, "discrete", "0")

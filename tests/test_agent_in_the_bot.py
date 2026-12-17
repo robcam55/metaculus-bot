@@ -28,7 +28,7 @@ import agent_forecaster as af
 import budget
 import spend
 import submission_log
-from fake_anthropic import FakeAnthropic, error, fetch, reply, text
+from fake_anthropic import FakeAnthropic, error, fetch, reply, search, text
 from forecasting_tools import BinaryQuestion, MultipleChoiceQuestion, NumericQuestion
 from forecasting_tools.ai_models import general_llm
 
@@ -185,8 +185,28 @@ class WholeQuestions(unittest.TestCase):
                     self.assertEqual((own_line["agent"]["mode"], own_line["agent"]["status"]), ("silent", status))
                     self.assertEqual(own_line["agent"]["payload"] is not None, answered)
                     self.assertEqual(own_line["agent"]["label"], "anthropic/claude-opus-5-5-agent")
-                    self.assertEqual(af.silent_count(with_it[3]), 1)
+                    own = own_line["agent"]
+                    self.assertEqual(
+                        (own["cost"], own["seconds"], own["searches"], own["pages"], own["requests"]),
+                        (round(run.cost, 4), round(run.seconds, 1), [run.searches, run.searches_failed],
+                         [run.pages, len(run.pages_failed)], run.requests),
+                    )
+                    self.assertEqual(len(af.silent_runs(with_it[3])), 1)
         self.assertEqual(set(own_line["agent"]) & {"text", "report"}, set())
+
+    def test_the_log_keeps_what_failed(self):
+        script = reply(*search(1, error="too_many_requests"), *fetch(1, error="url_not_accessible"), *fetch(2), text("Probability: 90%"))
+        _, _, (run,), (_, line) = self.ask(question(), script)
+        self.assertEqual((line["agent"]["searches"], line["agent"]["pages"]), ([0, 1], [1, 1]))
+        self.assertGreater(line["agent"]["cost"], 0)
+
+    def test_one_that_never_got_its_turn(self):
+        """Logged without a forecast, so the table and the 20 count it."""
+        with mock.patch.object(af, "STARTED", time.monotonic() - af.LAST_START_S - 1):
+            _, posts, (run,), records = self.ask(question(), reply(text("x")))
+        self.assertEqual((len(self.forecasts(posts)), run.status), (1, "not started: too late in the run"))
+        self.assertEqual((records[1]["agent"]["payload"], records[1]["agent"]["status"]), (None, run.status))
+        self.assertEqual(len(af.silent_runs(records)), 1)
 
     def test_what_it_is_told(self):
         self.ask(question(), reply(*fetch(1), text("Probability: 90%")))
@@ -211,6 +231,15 @@ class WholeQuestions(unittest.TestCase):
         self.assertAlmostEqual(record["payload"]["probability_yes"], 0.65)
         self.assertEqual(record["models"], ["anthropic/claude-opus-5.5"] * 3)  # the panel's
         self.assertIn("*Forecaster 4*", results[0].explanation)
+        # Its cost is in the comment's total
+        costs = []
+        for mode in ("silent", "blend"):
+            script = reply(*fetch(1), text("Probability: 90%"), usage={"output_tokens": 100_000})
+            _, posts, (run,), _ = self.ask(question(), script, mode=mode)
+            (body,) = [json.dumps(body) for path, body in posts if path == "comments/create/"]
+            costs.append(float(re.search(r"\*Total Cost\*: \$([\d.]+)", body)[1]))
+        self.assertGreater(run.cost, 2)
+        self.assertAlmostEqual(costs[1] - costs[0], run.cost, delta=0.01)
 
         _, posts, _, (record,) = self.ask(
             question("multiple_choice"), reply(*fetch(1), text("Red: 10%\nBlue: 90%")), mode="blend"
@@ -254,9 +283,9 @@ class WholeQuestions(unittest.TestCase):
     def test_a_question_that_fails_stops_it(self):
         started = time.monotonic()
         results, posts, (run,), records = self.ask(
-            question(), reply(*fetch(1), text("x"), stall=(2, 30)), panel_fails=True
+            question(), reply(*fetch(1), text("x"), stall=(2, 90)), panel_fails=True, limit=90.0
         )
-        self.assertLess(time.monotonic() - started, 25)
+        self.assertLess(time.monotonic() - started, 45)  # the panel's own tries take about 10
         self.assertIsInstance(results[0], BaseException)
         self.assertEqual((posts, run.answered), ([], False))
         for record in records:  # nothing that could be read as a submission
@@ -289,7 +318,19 @@ class WholeQuestions(unittest.TestCase):
     def test_room(self):
         parts = [question(number=n) for n in (1, 2, 3)]
         results, posts, runs, records = self.ask(parts, lambda body: reply(*fetch(1), text("Probability: 50%")), room=2)
-        self.assertEqual((len(self.forecasts(posts)), len(runs), af.silent_count(records)), (3, 2, 2))
+        self.assertEqual((len(self.forecasts(posts)), len(runs), len(af.silent_runs(records))), (3, 2, 2))
+
+    def test_a_line_cut_off_in_the_log(self):
+        """A run killed while it wrote leaves half a line. The next one starts on a line of its own."""
+        path = self.folder / "cut off"
+        with mock.patch.dict(os.environ, SUBMISSION_LOG=str(path), SUBMISSION_LOG_KEY="a secret"):
+            submission_log._append({"version": 1, "n": 1})
+            path.write_bytes(path.read_bytes() + path.read_bytes()[:50])
+            submission_log._append({"version": 1, "n": 2})
+            submission_log._append({"version": 1, "n": 3})
+            records, unreadable = submission_log.load()
+        self.assertEqual(([r["n"] for r in records], unreadable), ([1, 2, 3], 1))
+        self.assertEqual(path.read_bytes().count(b"\n"), 4)
 
     def test_its_cost_is_counted(self):
         self.ask(question(), reply(*fetch(1), text("Probability: 90%")))

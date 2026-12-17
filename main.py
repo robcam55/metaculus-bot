@@ -1387,14 +1387,15 @@ class RcForecastBot(ForecastBot):
     ) -> None:
         """Ends the second forecaster's work on a question. In silent mode the question is
         posted by now: this waits for the other forecast, and the private log gets it on a line
-        of its own. A question that failed stops it. Never raises, so it can't turn a posted
-        question into a failed one."""
+        of its own, also when it never got its turn. A question that failed stops it, and is
+        logged only if it had begun. Never raises, so it can't turn a posted question into a
+        failed one."""
         run = self._agent_runs.pop(question_id(question), None)
         if run is None or self.agent is None:
             return
         try:
             await run.over(None if forecast else 0)
-            if self.agent.mode == "silent" and trace is not None and run.requests:
+            if self.agent.mode == "silent" and trace is not None and (run.requests or trace.confirmed):
                 trace.save_agent(run.record("silent"), run.value)
         except Exception as e:
             logger.warning(f"Second forecaster not recorded for {question.page_url} ({type(e).__name__})")
@@ -2271,18 +2272,22 @@ def make_bot(
     )
 
 
-def second_forecaster(run_mode: str, trial: str, route: str | None) -> tuple[agent_forecaster.Choice, int | None]:
-    """What the second forecaster does this run, and how many silent questions the private log
-    holds already (None when it isn't read, or can't be). AGENT_MODE turns it on for the
-    tournaments and the Test Bot's input for one test run; the Metaculus Cup never has it."""
+def second_forecaster(
+    run_mode: str, trial: str, route: str | None
+) -> tuple[agent_forecaster.Choice, list[dict] | None]:
+    """What the second forecaster does this run, and the silent questions the private log holds
+    already (None when it isn't read, or can't be). AGENT_MODE turns it on for the tournaments
+    and the Test Bot's input for one test run; the Metaculus Cup never has it."""
     testing = run_mode == "test_questions"
     wanted = trial if testing else os.getenv("AGENT_MODE", "") if run_mode == "tournament" else ""
     recorded = None
     if not testing and wanted.strip().lower() not in ("", "off") and os.getenv("SUBMISSION_LOG"):
         try:
-            records, unreadable = submission_log.load()
-            if records or not unreadable:
-                recorded = agent_forecaster.silent_count(records)
+            records, _ = submission_log.load()
+            # The bot has logged every submission since 2026-12-13, so an empty log means this
+            # run didn't get it back. Reading that as "none yet" would start the count over
+            if records:
+                recorded = agent_forecaster.silent_runs(records)
         except Exception as e:
             logger.warning(f"The private log can't be read ({type(e).__name__})")
     choice = agent_forecaster.choose(
@@ -2775,7 +2780,7 @@ def main() -> None:
         poster = CommentWatchClient()  # the package's client, remembering a comment that fails
         agent = None
         if second.mode != "off":
-            room = agent_forecaster.SILENT_QUESTIONS - silent_before if silent_before is not None else None
+            room = None if silent_before is None else agent_forecaster.SILENT_QUESTIONS - len(silent_before)
             agent = agent_forecaster.Agent(
                 second.mode, second.pages_from_code, agent_runs, room if second.mode == "silent" else None
             )

@@ -122,12 +122,14 @@ def _option_rows(reasoning: str, names: list[str]) -> tuple[list[guards.OptionGu
     rows = []
     scales = set()
     variant = False
+    stopped = ""
     for line in reversed(_lines(reasoning, keep_breaks=True)):
         # A separate paragraph above a complete list may end in, e.g., "Base rate: 20%".
         if not line and len(rows) < len(names):
             continue
         match = _OPTION.fullmatch(line.strip("| ").strip("*` "))
         if not match:
+            stopped = line
             break
         name, sep, value, mark = match.groups()
         name = name.strip(" \t*`\"'")
@@ -144,6 +146,13 @@ def _option_rows(reasoning: str, names: list[str]) -> tuple[list[guards.OptionGu
         rows.append(guards.OptionGuess(option_name=name, probability=p))
     if len(scales) > 1:
         raise ValueError("Inconsistent option probability units")
+    if stopped and len(rows) < len(names):
+        # An option is missing whatever comes next. Naming the first one without a row would
+        # blame a line that is fine: it's this line that can't be read ("Green: <1%")
+        raise ValueError(
+            f"Only {len(rows)} of {len(names)} options could be read. Reading up from the last line"
+            f" stopped at {stopped[:80]!r}, which isn't an option's name, a colon and a plain percentage"
+        )
     return rows[::-1], variant
 
 

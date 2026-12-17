@@ -2138,7 +2138,8 @@ def check_second_forecaster() -> None:
         with env(SUBMISSION_LOG=path, SUBMISSION_LOG_KEY="a secret"):
             submission_log._append({"version": 1, "question_id": 1})
             for n in range(silent):
-                submission_log._append({"version": 1, "agent_for": n, "agent": {"mode": "silent", "requests": 2}})
+                agent = {"mode": "silent", "requests": 2, "cost": 0.7, "seconds": 120.0, "payload": {"probability_yes": 0.5}}
+                submission_log._append({"version": 1, "agent_for": n, "agent": agent})
             for n, had in enumerate(blended):
                 agent = {"mode": "blend", "status": "time limit", "payload": {"probability_yes": 0.5} if had == "y" else None}
                 submission_log._append({"version": 1, "question_id": n, "post_id": n, "agent": agent})
@@ -2190,6 +2191,8 @@ def check_second_forecaster() -> None:
     garbled = folder / "garbled"
     garbled.write_bytes(b"not a record\n")
     warned["an unreadable log"] = (dict(AGENT_MODE="silent", SUBMISSION_LOG=str(garbled)), "the private log can't be read")
+    # the live log has held lines since 2026-12-13, so a run without any didn't get it back
+    warned["a log that wasn't restored"] = (dict(AGENT_MODE="silent", SUBMISSION_LOG=new), "the private log can't be read")
     for case, (values, why) in warned.items():
         passes, summary, warnings = run(**values)
         assert passes == [None, None] and len(warnings) == 1, (case, passes, warnings)
@@ -2201,18 +2204,29 @@ def check_second_forecaster() -> None:
         assert [(a.mode, a.room) for a in passes] == [("silent", room)] * 2 and warnings == [], (passes, warnings)
         assert passes[0].runs is passes[1].runs and passes[0].tools == agent_forecaster.tools(False)
         assert "- Mode: silent, so none of this was posted." in summary, summary
-        assert f"- {silent} questions were in the private log before this run." in summary, summary
+        so_far = f" ({silent} of {silent} questions answered, $0.70 a question, the longest 120 seconds)" if silent else ""
+        assert f"- {silent} questions were in the private log before this run{so_far}. It stops" in summary, summary
+    # the runs of the first pass count for the second, which still gets no more than the rest
+    passes, _, _ = run(asked=True, AGENT_MODE="silent", SUBMISSION_LOG=log("shared", 5))
+    assert [a.room for a in passes] == [15, 15] and len(passes[0].runs) == 2, passes
     passes, summary, warnings = run(AGENT_MODE="silent", SUBMISSION_LOG=log("full", 20))
     assert passes == [None, None] and warnings == [], (passes, warnings)
-    assert "silent run is complete: 20 questions are in the log" in summary, summary
+    told = "silent run is complete: 20 of 20 questions answered, $0.70 a question, the longest 120 seconds."
+    assert told in summary, summary
 
     # blend: only as silent until a setup counts it
-    passes, summary, warnings = run(AGENT_MODE="blend:both", SUBMISSION_LOG=log("blend", 0))
-    assert [(a.mode, a.room) for a in passes] == [("silent", 20)] * 2 and len(warnings) == 1, (passes, warnings)
-    assert passes[0].tools == agent_forecaster.tools(True)
     real_setups = setups.SETUPS
+    uncounted = (*real_setups, setups.Setup("s98", None, "x"))
     try:
-        setups.SETUPS = (*real_setups, setups.Setup("s99", None, "x", agent=True))
+        setups.SETUPS = uncounted
+        passes, summary, warnings = run(AGENT_MODE="blend:both", SUBMISSION_LOG=log("blend", 0))
+        assert [(a.mode, a.room) for a in passes] == [("silent", 20)] * 2 and len(warnings) == 1, (passes, warnings)
+        assert passes[0].tools == agent_forecaster.tools(True)
+        # ... and after the silent run, a setup that doesn't count it is a fault, not the end of it
+        passes, summary, warnings = run(AGENT_MODE="blend", SUBMISSION_LOG=log("blend done", 20))
+        assert passes == [None, None] and len(warnings) == 1, (passes, warnings)
+        assert "the newest setup in setups.py doesn't have agent=True" in warnings[0] and "complete" not in summary, summary
+        setups.SETUPS = (*uncounted, setups.Setup("s99", None, "x", agent=True))
         passes, summary, warnings = run(AGENT_MODE="blend", SUBMISSION_LOG=log("counts", 20))
         assert [(a.mode, a.room) for a in passes] == [("blend", None)] * 2 and warnings == [], (passes, warnings)
         # three in a row without it: one issue, from a run that set it to work
@@ -2226,7 +2240,7 @@ def check_second_forecaster() -> None:
             line = "- The last 3 questions were posted without the second forecaster. Opened an issue to tell Rob."
             assert (line in summary) == told, (blended, asked, summary)
         # and silent mode, which posts nothing of its own, never opens it
-        setups.SETUPS = real_setups
+        setups.SETUPS = uncounted
         run(asked=True, AGENT_MODE="silent", SUBMISSION_LOG=log("quiet silent", 0, "nnn"))
         assert told_rob() == 0, LAST["alerts"]
     finally:
