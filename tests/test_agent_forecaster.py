@@ -204,26 +204,6 @@ class Conversation(unittest.TestCase):
         run, fake, _ = self.go(first, reply(*page, text("The page adds nothing.")))
         self.assertEqual((run.value, run.status, len(fake.requests)), (0.08, "answered", 2))
 
-    def test_a_report_cannot_command_the_workflow(self):
-        words = "From a page:\n  ::error title=x::gone\n##[group]y\n\n"
-        looked = [*search(1, "x ##[group]y"), *fetch(1, "https://source.example/##[error]z")]
-        for last in ("Probability: 35%", "?", "Probability: ##[error]35%"):
-            traced = mock.patch.dict(os.environ, {spend.TRACE_VARIABLE: "true"})
-            with traced, self.assertLogs(level="INFO") as logs:
-                run, _, _ = self.go(reply(*looked, text(words + last)), reply(text(words + "Probability: 35%")))
-            self.assertEqual(run.value, 0.35)
-            self.assertIn("\n  ::error", run.text)  # the comment has it as written
-            said = "\n".join(logs.output)
-            self.assertIn("gone", said)
-            self.assertNotRegex(said, r"(?m)^\s*::|##\[")
-        # Nor can the reason an answer can't be read, which quotes it
-        numbers = "\n".join(f"Percentile {level}: ##[error]{level}" for level in af.LEVELS)
-        with self.assertLogs(level="INFO") as logs:
-            run, _, _ = self.go(reply(*fetch(1), text(numbers)), reply(text("?")), question=numeric())
-        self.assertEqual((run.value, run.reminders), (None, ["unreadable"]))
-        self.assertIn("not a plain number", "\n".join(logs.output))
-        self.assertNotIn("##[", "\n".join(logs.output))
-
     def test_text_around_a_thought(self):
         """Two paragraphs with a thought between them don't run into one line."""
         run, fake, _ = self.go(reply(*fetch(1), text("The table opened."), thinking(), text("Probability: 35%")))
@@ -331,6 +311,14 @@ class Conversation(unittest.TestCase):
             # What its first event counted, the search and its fee, and the rest by its size
             counted = 100 * 4e-6 + 2000 * 5e-6 + 10000 * 0.2e-6 + 1 * 20e-6
             self.assertAlmostEqual(ledger.calls[0].cost, counted + 0.01 + (af.SEARCH_TOKENS + 1000) * 5e-6, delta=0.001)
+        # What its code opened isn't billed, only what that code printed
+        costs = []
+        for by_code in (True, False):
+            pages = [block for n in range(40) for block in fetch(n, "https://source.example/" + "x" * 200, by_code=by_code)]
+            _, _, ledger = self.go(reply(*pages, text("y"), fail=len(pages)), good)
+            costs.append(ledger.calls[0].cost)
+        self.assertAlmostEqual(costs[0], counted, delta=0.001)
+        self.assertGreater(costs[1], costs[0] + 0.02)
         # Nothing had arrived: what it cost isn't known, and the run page says about
         run, _, _ = self.go(reply(close=-1), good)
         self.assertTrue(run.cost_is_rough)
@@ -630,6 +618,14 @@ class Reading(unittest.TestCase):
             af.read(answer(RISING), question)
         with self.assertRaisesRegex(ValueError, "\"Chance below range: Y%\".*read: 'Chance below range: ~1%'"):
             af.read(answer(RISING, "~1", 2).replace("Chance above range: 2%\n", ""), question)
+        # There is one reminder, so it names every line that is missing, and no other
+        with self.assertRaisesRegex(ValueError, '"Chance below range: Y%" and a line "Chance above range: Y%"'):
+            af.read(answer(RISING, "~1", "~2"), question)
+        with self.assertRaises(ValueError) as one_end:
+            words = answer(RISING).replace("Percentile 5:", "Below is my forecast:\nPercentile 5:")
+            af.read(words, numeric(open_low=False))
+        self.assertIn('"Chance above range: Y%"', str(one_end.exception))
+        self.assertNotIn("Chance below range", str(one_end.exception))
         # A value on an open bound is inside the range, at either end
         curve = heights(af.read(answer([0, 0, 0, 1, 2, 3, 5, 8, 12, 20, 30], 1, 0), question))
         self.assertLess(curve[0], 0.02)
@@ -804,10 +800,12 @@ class RunPage(unittest.TestCase):
         good = af.Run("https://www.metaculus.com/questions/77/", "answered", 0.63, panel=0.5, seconds=200, cost=0.7, requests=3, searches=4, pages=2)
         bad = af.Run("https://www.metaculus.com/questions/78/", "time limit", seconds=600, cost=0.5, cost_is_rough=True, requests=2, pages_failed=["x"])
         late = af.Run("https://www.metaculus.com/questions/79/", "not started: too late in the run")
-        page = "\n".join(af.page([good, bad, late], True))
+        refused = af.Run("https://www.metaculus.com/questions/81/", "error: over the key's limit", seconds=1, requests=1)
+        page = "\n".join(af.page([good, bad, late, refused], True))
         self.assertIn("| [77](https://www.metaculus.com/questions/77/) | answered | 63.0% | 50.0% | 4 | 2 | 0 | 200s | $0.70 |", page)
         self.assertIn("| time limit | - | - | 0 | 0 (+1 failed) | 0 | 600s | about $0.50 |", page)
-        self.assertIn("1 of 3 gave a forecast. 0 went into the average. About $1.20 in all, $0.60 and 400 seconds a question.", page)
+        self.assertIn("1 of 4 gave a forecast. 0 went into the average. About $1.20 in all, $0.60 and 400 seconds a question.", page)
+        self.assertNotIn("a question", "\n".join(af.page([late, refused], True)).split("went into the average.")[1].split("\n")[0])
         good.blended = True
         page = "\n".join(af.page([good, late], True))
         self.assertIn("- 1 of 2 gave a forecast. 1 went into the average. $0.70 in all", page)
@@ -847,6 +845,8 @@ class Documents(unittest.TestCase):
         tester = (folder / "test_bot.yaml").read_text(encoding="utf-8")
         self.assertIn("TRIAL_AGENT: ${{ inputs.agent }}", tester)
         self.assertIn("TRIAL_CLOSED: ${{ inputs.closed }}", tester)
+        for season in ("AIB_TOURNAMENT_ID", "MINIBENCH_ID"):  # its closed questions are this season's
+            self.assertIn(f"{season}: ${{{{ vars.{season} }}}}", tester)
         options = tester.split("\n      agent:\n")[1].split("\n\n")[0]
         agent, closed = options.split("\n      closed:\n")
         self.assertRegex(agent, r'default: "off"\s*$')

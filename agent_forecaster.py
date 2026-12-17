@@ -473,16 +473,16 @@ def _curve(text: str, question: NumericQuestion) -> NumericDistribution:
         raise ValueError("each percentile must come once, from the lowest to the highest")
     if any(a[1] > b[1] for a, b in zip(rows, rows[1:])):
         raise ValueError("the values must rise from the lowest percentile to the highest")
-    for side, is_open in (("below", question.open_lower_bound), ("above", question.open_upper_bound)):
-        if is_open and side not in outside:
-            # Left out, or written so that it can't be read ("~30%"). Guessing it would be silent
-            unread = re.match(r"(chance\s+)?(below|above)\b", above_it, re.I)
-            side = unread[2].lower() if unread else side  # the other line may be fine
-            raise ValueError(
-                f'right above percentile {LEVELS[0]} there must be a line "Chance {side} range: Y%",'
-                " with one plain percentage"
-                + (f"; this one can't be read: {above_it[:60]!r}" if unread else "")
-            )
+    sides = (("below", question.open_lower_bound), ("above", question.open_upper_bound))
+    missing = [f'a line "Chance {side} range: Y%"' for side, is_open in sides if is_open and side not in outside]
+    if missing:
+        # Left out, or written so that it can't be read ("~30%"). Guessing it would be silent
+        unread = re.match(r"(chance\s+)?(below|above)\b", above_it, re.I)
+        raise ValueError(
+            f"right above percentile {LEVELS[0]} there must be {' and '.join(missing)},"
+            " with one plain percentage"
+            + (f"; this one can't be read: {above_it[:60]!r}" if unread else "")
+        )
     low, high = question.lower_bound, question.upper_bound
     size = high - low
     below = outside.get("below") if question.open_lower_bound else None
@@ -779,12 +779,6 @@ class Run:
         return lines, {**tally, "search_errors": tuple(errors), "other_tools": tuple(other)}
 
 
-def _quoted(text: str) -> str:
-    """The text for the log, with nothing left that GitHub would obey as a command to the
-    workflow ("::" at the start of a line, "##[" anywhere): a web page could have put it there."""
-    return text.replace("::", ": :").replace("##[", "# #[")
-
-
 THOUGHTS = ("thinking", "redacted_thinking")
 
 
@@ -1008,7 +1002,7 @@ class Agent:
             value = read(text, question)
         except ValueError as e:
             problem = " ".join(str(e).split())[:300].rstrip(".")
-            logger.warning(f"Agent {name}: answer not readable ({_quoted(problem)}). It wrote:\n{_quoted(text)}")
+            logger.warning(f"Agent {name}: answer not readable ({problem}). It wrote:\n{text}")
             if run.answered and not re.search(r"\d", text):
                 return None  # the answer it gave before opening a page stands
             # With a number in it, it may have changed its mind. Then that answer mustn't stand,
@@ -1019,7 +1013,7 @@ class Agent:
             run.reminders.append("unreadable")
             return UNREADABLE_NOTE.format(problem)
         run.value = value
-        logger.info(f"Agent {name}: {short(value)}. Its report:\n{_quoted(text)}")
+        logger.info(f"Agent {name}: {short(value)}. Its report:\n{text}")
         if run.pages == 0 and "no page" not in run.reminders:
             run.reminders.append("no page")
             return NO_PAGE_NOTE
@@ -1096,7 +1090,7 @@ class Agent:
             elif getattr(reply, "container", None) is not None:
                 run.container = reply.container.id
             for line in lines:
-                logger.info(f"Agent {name}: {_quoted(line)}" + (" (lost)" if error else ""))
+                logger.info(f"Agent {name}: {line}" + (" (lost)" if error else ""))
             run.cost += spend.record_agent(MODEL, usage, seconds=seconds, stop=stop, **tally)
             if os.getenv(spend.TRACE_VARIABLE):
                 spend.log_trace(reply.to_json(), "Agent trace", longest=1500)
@@ -1115,10 +1109,13 @@ def _so_far(stream: Any) -> Any:
 def _estimate(reply: Any) -> dict:
     """What a cut-off reply had used, roughly. Anthropic counts a reply's first round when it
     begins and the rest when it ends, so what the tools brought in is added by its size: about
-    four characters a token, and SEARCH_TOKENS for a search, whose results come encrypted."""
+    four characters a token, and SEARCH_TOKENS for a search, whose results come encrypted. What
+    its code opened stays out: only what the code printed enters the conversation."""
     usage = reply.usage.model_dump()
     tokens = searches = 0
     for block in reply.content:
+        if getattr(getattr(block, "caller", None), "type", "direct") != "direct":
+            continue
         if block.type == "web_search_tool_result" and isinstance(block.content, list):
             searches += 1
             tokens += SEARCH_TOKENS
@@ -1145,7 +1142,7 @@ def page(runs: list[Run], published: bool) -> list[str]:
         + ("" if published else " This was a dry run, so nothing was posted."),
         "- It ran as " + ("`blend:both`: its code could open pages too." if runs[0].pages_from_code else "`blend`."),
     ]
-    started = [run for run in runs if run.requests]
+    started = [run for run in runs if run.cost]  # a refused request is no free question
     total = sum(run.cost for run in runs)
     lines.append(
         f"- {sum(run.answered for run in runs)} of {len(runs)} gave a forecast."

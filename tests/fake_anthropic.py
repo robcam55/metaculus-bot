@@ -52,7 +52,8 @@ def search(number: int, query: str = "latest figure", error: str = "") -> list[d
     ]
 
 
-def fetch(number: int, url: str = "https://source.example/table", error: str = "") -> list[dict]:
+def fetch(number: int, url: str = "https://source.example/table", error: str = "", by_code: bool = False) -> list[dict]:
+    caller = {"type": "code_execution_20260120", "tool_id": "srvtoolu_code_1"} if by_code else {"type": "direct"}
     page = {
         "type": "web_fetch_result",
         "url": url,
@@ -64,11 +65,11 @@ def fetch(number: int, url: str = "https://source.example/table", error: str = "
         },
     }
     return [
-        _used("server_tool_use", "web_fetch", number, {"url": url}),
+        {**_used("server_tool_use", "web_fetch", number, {"url": url}), "caller": caller},
         {
             "type": "web_fetch_tool_result",
             "tool_use_id": f"srvtoolu_web_fetch_{number}",
-            "caller": {"type": "direct"},
+            "caller": caller,
             "content": {"type": "web_fetch_tool_result_error", "error_code": error} if error else page,
         },
     ]

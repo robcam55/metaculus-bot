@@ -2198,6 +2198,8 @@ def check_second_forecaster() -> None:
         setups.SETUPS = (*real_setups, setups.Setup("s98", None, "x"))
         for case, values in nothing.items():
             passes, summary, warnings = run(**values)
+            handlers = logging.getLogger().handlers
+            assert handlers and all(isinstance(h.formatter, main.SafeLines) for h in handlers), handlers
             assert passes == [None, None] and published == [True, True] and warnings == [], (case, passes, warnings)
             assert "second forecaster" not in summary, (case, summary)
             assert [c[2] for c in taken] == [["2"], ["1"]], (case, taken)

@@ -529,8 +529,7 @@ def log_trace(text: str, title: str = "Research trace", longest: int = 400) -> N
         "usage": reply.get("usage"),
         "blocks": blocks,
     }
-    # GitHub obeys "##[" anywhere in a line, and a page's words can be in here
-    logger.info(f"{title}: " + json.dumps(summary).replace("##[", "# #["))
+    logger.info(f"{title}: " + json.dumps(summary))
 
 
 def metered(acompletion: Callable[..., Any]) -> Callable[..., Any]:

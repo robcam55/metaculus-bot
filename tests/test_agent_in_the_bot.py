@@ -3,7 +3,9 @@ the private log keeps, and that nothing it does can cost the bot a forecast.
 The panel's models, the research, Metaculus and Anthropic are all stand-ins on this machine."""
 
 import asyncio
+import io
 import json
+import logging
 import os
 import re
 import sys
@@ -191,6 +193,28 @@ class WholeQuestions(unittest.TestCase):
             _, posts, _, _ = self.ask(question(), reply(*fetch(1), text("Probability: 90%")))
         self.assertEqual(self.forecasts(posts), self.forecasts(alone))
         self.assertEqual(self.comments(posts), self.comments(alone))
+
+    def test_nothing_in_the_log_can_command_the_workflow(self):
+        """A model can quote a page that says what GitHub would obey: in its report, a search, an
+        address, code's output, an answer that can't be read, a comment that wasn't taken."""
+        words = "From a page:\n  ::error title=x::gone\n##[group]y\n\n"
+        looked = [*search(1, "x ##[group]y"), *fetch(1, "https://source.example/##[error]z")]
+        numbers = "\n".join(f"Percentile {level}: ##[error]{level}" for level in af.LEVELS)
+        printed, root = io.StringIO(), logging.getLogger()
+        level = root.level
+        with mock.patch.object(root, "handlers", [logging.StreamHandler(printed)]), mock.patch.dict(os.environ, {spend.TRACE_VARIABLE: "true"}):
+            main.start_log()
+            root.setLevel(logging.INFO)
+            try:
+                _, _, (run,), _ = self.ask(question(), reply(*looked, text(words + "Probability: 35%")), comments_fail=True)
+                self.ask(question("numeric"), reply(*looked, text(words + numbers)), reply(text("?")))
+            finally:
+                root.setLevel(level)
+        self.assertIn("\n  ::error", run.text)  # the comment has it as written
+        said = printed.getvalue()
+        for part in ("search 'x ", "open https://", "Agent trace: ", "Its report:", "answer not readable (", "to add by hand:", "gone"):
+            self.assertIn(part, said)
+        self.assertNotRegex(said, r"(?m)^\s*::|##\[")
 
     def test_the_log_keeps_what_failed(self):
         script = reply(*search(1, error="too_many_requests"), *fetch(1, error="url_not_accessible"), *fetch(2), text("Probability: 90%"))

@@ -376,8 +376,8 @@ metaculus.com, or two sites that publish what other bots forecast there.
 addresses it worked out itself. A PDF comes whole, however long it is. The searches and pages
 start over after a reminder. Once a question has cost $3.00 it gets one last request, to write
 its answer in, so it can end up costing more. It is cut off after 10 minutes. The dearest
-questions reviewers could make up, against a stand-in for Anthropic's server, came to $7.41,
-and to $9.43 with long PDFs. Four questions run at once, and none starts later than 25 minutes
+questions reviewers could make up, against a stand-in for Anthropic's server, came to about $8,
+and to about $10 with long PDFs. Four questions run at once, and none starts later than 25 minutes
 into a run.
 
 **Its trial.** On 2026-12-17 it answered 20 of 20 closed questions as `blend:both`, with nothing
@@ -420,9 +420,9 @@ preview of how it forecasts on those, and suggest not testing on them at all.
 [JUDGING.md](JUDGING.md). In this order:
 1. In the Claude Console, a monthly limit of about $350 for the bot's workspace (Setup, step
    9). The Claude calls cost about $70 in a month of 170 questions now, and about $99 in one with
-   three MiniBench rounds (240 questions). At its trial's $0.70 a question this forecaster adds about
-   $119 and $168, so about $190 and $270 in all. At the limit the whole bot stops until the 1st,
-   the panel included.
+   three MiniBench rounds (240 questions). At its trial's $0.70 a question this forecaster adds
+   about $119 and $168, so about $190 and $270 in all. At the limit the whole bot stops until
+   the 1st, the panel included.
 2. `AGENT_MODE` to `blend:both`, the kind its trial ran. Until step 3 this changes no forecast,
    and every run's page says that no setup counts it.
 3. A pull request with a new setup in `setups.py` that says `agent=True`, and its row in
@@ -802,7 +802,7 @@ The main architectural choices and the reasons behind them. Each links to where 
   - **What 20 questions can show.** The audit's test agents ran in Claude Code with other tools. 20 questions show how often this one fails, how long it takes and what it costs: [none of 20, 71 seconds and $0.70 a question](https://github.com/robcam55/metaculus-bot/actions/runs/50134525044). They can't show whether it forecasts better. A sealed test gives a first look: 72 tournament questions that the bot forecast from 12-13 to 12-16, answered by the audit's agents after they had closed and before any resolved. It can show that the average is clearly worse, but it is too small to prove a gain of 3 points. Its first, partial reading is due on 12-27 and the final one after 2027-01-08 ([JUDGING.md](JUDGING.md), rule J). The bot isn't tuned on it. Those agents could load web data straight into their code, and did on 61 of the 72. This one's code has no internet access unless `:both` is on, so it may do less well than that test shows.
   - **Why a failing question gets two tries at most.** A question that isn't posted is taken up again every 20 minutes, and this forecaster would be paid again each time, for as long as whatever makes it fail lasts. The private log remembers, so the count outlives a run.
 
-  — Rob's go-ahead of 2026-12-17 in chat ("Build it"), to the [December audit](https://claude.ai/artifact/7u8Ls1kiZH2fzkJPRWzjP2)'s plan: build it switched off, run it silently on about 20 questions, score the sealed test, and ask him again before its forecasts count. Claude's choices, not otherwise ratified: closed questions for those 20 in place of live ones, the model and its effort, the prompt, the tools and every limit, what it is told, posting the panel's forecast alone after a failure or a refusal, the 25-minute and 10-minute cutoffs, the two tries, the test for going further, and the second switch (`agent=True`) in `setups.py`.
+  — Rob's go-ahead of 2026-12-17 in chat ("Build it"), to the [December audit](https://claude.ai/artifact/7u8Ls1kiZH2fzkJPRWzjP2)'s plan: build it switched off, run it silently on about 20 questions, score the sealed test, and ask him again before its forecasts count. Built in [#36](https://github.com/robcam55/metaculus-bot/pull/36). Claude's choices, not otherwise ratified: closed questions for those 20 in place of live ones, the model and its effort, the prompt, the tools and every limit, what it is told, posting the panel's forecast alone after a failure or a refusal, the 25-minute and 10-minute cutoffs, the two tries, the test for going further, and the second switch (`agent=True`) in `setups.py`.
 
 - **New Claude models flagged daily, never switched to automatically (`model_watch.py`).** Rob asked on 2026-10-28 to evaluate each new Claude release so the bot doesn't fall behind, by auto-update or at least a notice. A notice was chosen over an automatic switch for four reasons. Anthropic's model ids are fixed versions with no "latest" alias. Haiku 5.5 and Sonnet 5.5 each rejected a setting the bot sent, which would have failed every question until fixed. A new tier can cost far more (Fable 5.1 is 2.5 times Opus 5.5). And litellm must know a new model's price before the spend figures work. The check lists models through Anthropic's Models API, which costs nothing, and opens one issue per model released after 2026-10-28. The Test Bot's trial inputs let a new model be tried on bot-testing-area questions, which the rules allow, before a switch. Quality isn't judged by backtests, because a newer model may have seen the outcomes in training. In [#13](https://github.com/robcam55/metaculus-bot/pull/13).
 

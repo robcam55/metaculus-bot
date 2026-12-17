@@ -2654,11 +2654,23 @@ class OwnKey:
         return None
 
 
+class SafeLines(logging.Formatter):
+    """The log's lines, with nothing left in them that GitHub would obey as a command to the
+    workflow ("::" at the start of a line, "##[" anywhere). Models write much of what is logged,
+    and a web page can have put the words there."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return super().format(record).replace("::", ": :").replace("##[", "# #[")
+
+
+def start_log() -> None:
+    logging.basicConfig(level=logging.INFO)
+    for handler in logging.getLogger().handlers:
+        handler.setFormatter(SafeLines("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
+
+
 def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    )
+    start_log()
 
     parser = argparse.ArgumentParser(description="Run the template forecasting bot")
     parser.add_argument(
