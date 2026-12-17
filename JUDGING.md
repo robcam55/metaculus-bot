@@ -29,7 +29,7 @@ the same questions) and in process checks (did research arrive, were questions m
 ## The setups
 
 The scorecard's "By setup" rows group each forecast by the setup live when its scored run posted it,
-from the dated list in `setups.py`.
+from the dated list in `setups.py`. From s6 on, each forecast's summary names its setup.
 
 | Setup | Live from (UTC) | What changed |
 |---|---|---|
@@ -38,6 +38,8 @@ from the dated list in `setups.py`.
 | s3 | 2026-11-01 13:17 | GPT-6.1 Sol and Gemini 4 Argon join as members (`EXTRA_FORECASTERS`, [#16](https://github.com/robcam55/metaculus-bot/pull/16)) |
 | s4 | 2026-11-04 17:03 | Research tools called directly ([#17](https://github.com/robcam55/metaculus-bot/pull/17)) |
 | s5 | 2026-11-09 00:10 | Empty web research waits once for the next run ([#20](https://github.com/robcam55/metaculus-bot/pull/20)) |
+| s6 | 2026-12-13 04:13 | Outcome checks, validated answers and the split research trial ([#33](https://github.com/robcam55/metaculus-bot/pull/33)) |
+| s7 | when [#35](https://github.com/robcam55/metaculus-bot/pull/35) merged | Number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted |
 
 ## Rules for every change
 
@@ -130,6 +132,32 @@ whether their second try found web research. Minimum: 6 waits.
 
 **H. Kinds of question.** The kinds table is descriptive. At a dozen questions per kind, a
 gap under about 12 points is noise. No change is made from one kind's row alone.
+
+**I. The s7 fixes.** Claude's proposal of 2026-12-17, written before any s7 forecast; Rob
+hasn't ratified it. s7 changes two areas at once (aggregation and research), so the by-setup
+row can't tell them apart, and at about a point a question it couldn't see either. It is also
+the second research change within a week (s6 went live on 2026-12-13), an exception to rule 4:
+the plan Rob approved on 2026-12-17 had it ship that week.
+- The number curve has a paired test. For 33 number questions that had closed but not resolved
+  on 2026-12-17 (they resolve 12-24 to 01-01), the posted curve and the curve the new code
+  draws from the same answers were saved first, in `forward/curve/` of the December audit's
+  folder on Rob's PC (SHA-256 `e2620176a8d6efe0` posted, `d0dd8a4bd1b2284e` new). When all 33
+  have resolved, score both, once (50 x ln of the ratio). If the new curve is clearly worse
+  (rule 3), recommend the package's tails back, but not its whole method: the straight lines in
+  `_cdf_at` also repair a fault (README, s7). Otherwise the verdict is "no large harm seen",
+  not "keep": 33 questions can't see a loss under about 4 points.
+- Live pages are judged by two counts from the research reports, not by peer score. First,
+  the page opens that failed, from each report's own tally in the Spend line (22 of 92 under
+  s6, 83 of 279 since s4). If 36 or more of the first 90 under s7 fail, recommend stored copies
+  back. Second, the reports that say a page they opened came back as an old copy (8 of 73 under
+  s6, 17 of 161 before). 2 or fewer of the first 60 would show the change works; Wikipedia,
+  which still came back as a copy four days old in the Test Bot, doesn't count.
+  `RESEARCH_WEB_FETCH=false` stops page opens at once; stored copies come back only by a code
+  change (the `use_cache` line).
+- The split research trial runs on through s7. Both halves get the new page reader, and the
+  targeted half opens more pages, so read its result for s6 and s7 questions apart, or start
+  its window again at s7.
+- The repeated answers and the alert are bug fixes (rule 6).
 
 ## Recording verdicts
 

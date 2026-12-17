@@ -45,6 +45,11 @@ SETUPS = (
         "empty web research waits once for the next run (#20)",
     ),
     Setup("s6", None, "outcome checks, validated answers and logged research assignment"),
+    Setup(
+        "s7",
+        None,
+        "number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted",
+    ),
 )
 
 # JUDGING.md rule A compares this setup and later ones against s1: s2 and s3 lost most of

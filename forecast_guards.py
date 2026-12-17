@@ -17,10 +17,15 @@ every forecast are paid for. The 2026-10-28 review reproduced each case offline:
   floors each option at 1%, which the validator then accepts unchanged.
 - Numeric and date: the package accepts any two percentiles, and puts an open bound
   halfway between the outermost stated level and 0% or 100%. An answer that stops at the
-  80th percentile so puts 10% beyond an open upper bound, not 5%. `short_answer` names
+  80th percentile so puts twice as much beyond an open upper bound. `short_answer` names
   such an answer, and `mixture` writes one warning line when it meets any. Nothing that
   is posted changes: none has been seen on record, so the line is there to show the
   first one (Rob's choice of 2026-11-24, "Warn only").
+- Numeric and date: past the outermost stated level (10 and 90) the package draws a
+  straight line to the bound, so probability drops about eightfold at a point where no
+  forecaster put a step; and it moves a value at a closed bound 1% of the range inside it
+  (one unit when the range is over 100), so a likely 0 mm of rain all but left the first
+  bucket. `_cdf_at` replaces both rules.
 
 Numeric forecasts are combined with `mixture`, the mean of the forecasters' CDFs, rather
 than the package's pointwise median. The median keeps the spread of a single forecast,
@@ -34,6 +39,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import logging
+import math
 import re
 
 import numpy as np
@@ -57,6 +63,8 @@ MIN_OPTION_PROBABILITY = 0.01
 # A forecast whose probabilities sum this far from 100% is more likely misparsed than
 # misadded, so it fails rather than being rescaled
 MAX_SUM_ERROR = 0.02
+# How far inside a closed bound a value stated at it counts, as a share of the range
+CLOSED_BOUND_GAP = 1e-6
 
 
 def _standardize_cdf_bounded(self, cdf: list[float] | np.ndarray) -> list[float]:
@@ -153,11 +161,78 @@ def _standardize_cdf_bounded(self, cdf: list[float] | np.ndarray) -> list[float]
     return cdf.tolist()
 
 
+def _tail(distance: float, bound: float, mass: float, scale: float, is_open: bool) -> float:
+    """The probability still further out than `distance` past the outermost stated level,
+    which has `mass` beyond it and lies `bound` from the question's bound: the average of
+    the package's straight line and an exponential that starts at the density the
+    forecaster stated between the last two levels (`scale` = mass / that density). The
+    straight half keeps at least a quarter of `mass` beyond an open bound. At a closed
+    bound both halves reach zero, and the exponential is a straight line when the bound is
+    closer than `scale`."""
+    share = min(1.0, distance / bound)
+    if is_open:
+        return mass * (1 - share / 2 + math.exp(-distance / scale)) / 2
+    rate = max(0.0, 1 / scale - 1 / bound)
+    return mass * (1 - share) * (1 + math.exp(-distance * rate)) / 2
+
+
+def _cdf_at(self, cdf_location: float) -> float:
+    """The unstandardized CDF at a location from 0 (lower bound) to 1 (upper bound), in
+    place of 0.2.92's `_get_cdf_at` and its `_add_explicit_upper_lower_bound_percentiles`.
+    Straight lines between the stated levels, as there; `_tail` past the outermost ones. A
+    value at or beyond a closed bound counts as just inside it, not 1% of the range (or one
+    unit) inside. One at or past an open upper bound counts as a hair past it at least, so
+    the curve meets the bound at the first of several such levels. The package moves
+    repeated ones that hair itself, but rounding loses it on dates and on ranges in the
+    millions, and on a log scale the bound's own place can come out a hair under 1."""
+    places, levels = [], []
+    for p in self.declared_percentiles:
+        value = p.value
+        if not self.open_lower_bound:
+            value = max(value, self.lower_bound)
+        if not self.open_upper_bound:
+            value = min(value, self.upper_bound)
+        place = self._nominal_location_to_cdf_location(value)
+        if not self.open_lower_bound:
+            place = max(place, CLOSED_BOUND_GAP)
+        if not self.open_upper_bound:
+            place = min(place, 1 - CLOSED_BOUND_GAP)
+        elif place > 1 - 1e-10:
+            place = max(place, 1 + 1e-10)
+        places.append(place)
+        levels.append(p.percentile)
+    # no sharper than 5% of the stated width or half a bin, so tied levels don't make a wall
+    least = max(0.05 * (places[-1] - places[0]), 0.5 / ((self.cdf_size or NumericDefaults.DEFAULT_CDF_SIZE) - 1))
+    if cdf_location < places[0]:
+        mass = levels[0]
+        scale = max(mass * (places[1] - places[0]) / (levels[1] - levels[0]), least)
+        return _tail(places[0] - cdf_location, places[0], mass, scale, self.open_lower_bound)
+    if cdf_location > places[-1]:
+        mass = 1 - levels[-1]
+        scale = max(mass * (places[-1] - places[-2]) / (levels[-1] - levels[-2]), least)
+        return 1 - _tail(cdf_location - places[-1], 1 - places[-1], mass, scale, self.open_upper_bound)
+    return float(np.interp(cdf_location, places, levels))
+
+
+def _check_spacing(self) -> None:
+    """0.2.92 asks every step of a curve for 5e-05. Metaculus asks for 0.01 divided by the
+    number of bins, which is less on a question with more than 200, where the package's
+    figure would turn away a curve Metaculus takes."""
+    levels = [p.percentile for p in self.declared_percentiles]
+    least = min(5e-05, 0.01 / (len(levels) - 1)) - 1e-10
+    if min(b - a for a, b in zip(levels, levels[1:])) < least:
+        raise ValueError(f"Percentiles are too close: each step must be {least:.2g} or more")
+
+
 def install() -> None:
-    """Bounds 0.2.x's CDF standardisation, as 0.3.5 does. Later versions carry it already."""
+    """Bounds 0.2.x's CDF standardisation, as 0.3.5 does (later versions carry it already),
+    and replaces its tails, its push off closed bounds (see _cdf_at) and its check of the
+    smallest step."""
     version = importlib.metadata.version("forecasting-tools")
     if version.startswith("0.2."):
         NumericDistribution._standardize_cdf = _standardize_cdf_bounded  # type: ignore[method-assign]
+        NumericDistribution._get_cdf_at = _cdf_at  # type: ignore[method-assign]
+        NumericDistribution._check_percentile_spacing = _check_spacing  # type: ignore[method-assign]
 
 
 def spread_repeats(
@@ -169,7 +244,8 @@ def spread_repeats(
     1 to 1e9 doesn't push it past the next percentile). 0.2.92 moves such repeats a hair
     below the bound, and its CDF then isn't increasing (the module's first case).
     Repeats inside the range, at the upper bound or at a closed bound are left alone: the
-    package handles those, and a discrete question's repeated integers stay in their bin."""
+    package and _cdf_at handle those, and a discrete question's repeated integers stay in
+    their bin."""
     ordered = sorted(percentiles, key=lambda p: p.percentile)
     if not question.open_lower_bound:
         return ordered
@@ -195,7 +271,7 @@ def short_answer(prediction: NumericDistribution) -> str | None:
     """Why a number or date forecast is short: its stated percentile levels don't reach
     down to 10 and up to 90 (the prompts ask for 10, 20, 40, 60, 80 and 90). None when the
     lowest level is 10 or less and the highest 90 or more, whatever the levels between, so
-    5/25/50/75/95 is complete. The package builds each tail from the outermost stated
+    5/25/50/75/95 is complete. Each tail is built from the outermost stated
     level, so a short answer moves probability toward or beyond a bound that its
     forecaster never put there."""
     levels = [p.percentile for p in prediction.declared_percentiles]
@@ -205,10 +281,19 @@ def short_answer(prediction: NumericDistribution) -> str | None:
     return f"The forecast's percentiles run from {low * 100:g} to {high * 100:g}, not from 10 to 90"
 
 
-def _band(heights: np.ndarray, x_axis: list[float]) -> tuple[float, float]:
-    """Where a CDF crosses 10% and 90%."""
-    low, high = np.interp([0.1, 0.9], heights, x_axis)
+def _band(heights: np.ndarray) -> tuple[float, float]:
+    """Where a CDF crosses 10% and 90%, from 0 (lower bound) to 1 (upper bound)."""
+    low, high = np.interp([0.1, 0.9], heights, np.linspace(0, 1, len(heights)))
     return float(low), float(high)
+
+
+def _stated_band(prediction: NumericDistribution) -> tuple[float, float]:
+    """The same two places as the forecaster stated them, which can lie beyond the bounds."""
+    low, high = (
+        prediction._nominal_location_to_cdf_location(p.value)
+        for p in prediction.get_percentiles_at_target_heights([0.1, 0.9])
+    )
+    return low, high
 
 
 def mixture(
@@ -217,11 +302,15 @@ def mixture(
 ) -> NumericDistribution:
     """The forecasts' mean CDF, the mixture of their distributions. Under the log score the
     plain mixture never scores below the average of its members. A forecast whose own
-    10th-to-90th range doesn't even overlap that of the pointwise-median CDF is left out
-    first: that is a misread unit, say, which would put a third of the mass in the wrong
-    place (the median ignores it). Ordinary disagreement, overlapping ranges, is what the
-    mixture is for and stays in. With fewer than three forecasts nothing is left out,
-    since there's no majority to judge by.
+    10th-to-90th range lies clear of the pointwise-median CDF's, by more than half the
+    width of that one, is left out first: that is a misread unit, say, which would put a
+    third of the mass in the wrong place (the median ignores it). Ordinary disagreement is
+    what the mixture is for and stays in. The half width is since s7, whose curves have
+    narrower ranges than the package's: with it the rule leaves out about as many as
+    before. The width is the one the forecasts stated where that is more, because the
+    curves end at the question's bounds: when most forecasts lie past an open bound, the
+    middle curve's range there is cut to almost nothing. With fewer than three forecasts
+    nothing is left out, since there's no majority to judge by.
     A short answer (see short_answer) is only reported: one warning line gives the lowest
     and highest level each one stated. Nothing is left out for being short, so the mixture
     is exactly what it was before, and the report can't fail the forecast."""
@@ -230,11 +319,13 @@ def mixture(
     heights = np.array([[p.percentile for p in cdf] for cdf in cdfs])
     kept = list(range(len(predictions)))
     if len(predictions) >= 3:
-        low, high = _band(np.median(heights, axis=0), x_axis)
+        low, high = _band(np.median(heights, axis=0))
+        stated_low, stated_high = np.median([_stated_band(p) for p in predictions], axis=0)
+        slack = max(high - low, float(stated_high - stated_low)) / 2
         inside = [
             i
-            for i in range(len(predictions))
-            if _band(heights[i], x_axis)[1] >= low and _band(heights[i], x_axis)[0] <= high
+            for i, (bottom, top) in enumerate(map(_band, heights))
+            if top >= low - slack and bottom <= high + slack
         ]
         if len(inside) >= 2 and len(inside) < len(predictions):
             if diagnostics:

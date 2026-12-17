@@ -7,8 +7,9 @@ time its event happens, mentioning the repository's owner. Later runs find an is
 the same title, open or closed (for Rob's own key, the extra forecasters and the
 Cloudflare clock, open), and open nothing. Each title
 names what makes the event new: a new credit limit after a Metaculus top-up, a new
-month for Rob's own key or the extra forecasters, a new week for research that keeps
-coming back degraded, or the question whose forecast posted without its comment.
+month for Rob's own key or the extra forecasters (all of them, or one by its model), a new
+week for research that keeps coming back degraded, or the question whose forecast posted
+without its comment.
 
 No forecasting-tools import here, so the offline checks can exercise it directly.
 """
@@ -197,6 +198,34 @@ def extras_silent(questions: list[str], failures: list[str]) -> bool:
     )
 
 
+def extra_silent(model: str, questions: list[str], errors: str) -> bool:
+    """One extra forecaster that gave no forecast this run while another still answered.
+    Until s7 only an annotation on a green run said so: Gemini was missing on 24 of the 29
+    questions from the first failure (2026-12-15) to 12-17, and after that first one, which
+    lost both models and opened extras_silent's issue, nothing was told. `errors` counts
+    error types, never a key. One issue per model and month; like extras_silent it counts
+    only while open."""
+    return raise_alert(
+        f"An extra forecaster returned no forecasts: {model.removeprefix('openrouter/')} ({_month()})",
+        f"{len(questions)} question(s) in one run were forecast without `{model}`"
+        f" (`EXTRA_FORECASTERS`, on your own OpenRouter key): every forecast asked of it failed"
+        f" ({errors}), while another extra forecaster still answered.\n\n"
+        f"Questions: {', '.join(questions)}.{_run_link()}\n\n"
+        "These forecasts still posted, with fewer voices, and this alone never turns a run red."
+        " Check the key's credit at openrouter.ai first: each call reserves the price of its"
+        " longest allowed reply while it runs, so a low balance can refuse one model while"
+        " another still answers. Otherwise the model's id may no longer be served, or its"
+        " provider is down. Some errors aren't about credit: ValueError and ValidationError"
+        " mean the model answered but its answer couldn't be read, NoReply that the reply was"
+        " cut off or blank. A failure of the parser, on your Anthropic key, counts here too."
+        " The run's log shows each failed call. If it was one passing error, the \"Extra"
+        " forecaster\" table of the next run that forecasts a question shows the model working"
+        " again (most runs forecast none and have no such table). Leave this issue open until"
+        " it answers, then close it: if it stops again, a new issue opens.",
+        open_only=True,
+    )
+
+
 def comment_missing(url: str, post: int, error: str) -> bool:
     """A forecast that posted while its comment did not (main.CommentWatchClient). No later
     run adds the comment, so the issue names the question for Rob to add it by hand. Once
@@ -240,8 +269,9 @@ def research_degraded(bad: int, window: int, reasons: str) -> bool:
     return raise_alert(
         f"Research is degraded ({_week()})",
         f"{bad} of the last {window} research reports on your Anthropic key came back degraded"
-        f" ({reasons}). Forecasts still went out on AskNews and whatever search found, and the"
-        " run stays green on purpose. Read the reports and the tools part of each Spend line"
+        f" ({reasons}). Questions go out on AskNews and whatever search found, some after"
+        " waiting one run for a second try, and the run stays green on purpose. Read the"
+        " reports and the tools part of each Spend line"
         " in the run's log. RESEARCH_TOOLS changes the tool setting without a code change"
         " (README, the variables table). This issue opens at most once a week; close it"
         " whenever.",

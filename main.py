@@ -82,7 +82,8 @@ logger = logging.getLogger(__name__)
 # metering it records what each call cost (see spend.py). It changes no request.
 spend.install(general_llm)
 # 0.2.92's CDF standardisation can loop forever on a CDF that isn't increasing, freezing
-# the whole run; this bounds it as forecasting-tools 0.3.5 does (see forecast_guards.py)
+# the whole run; this bounds it as forecasting-tools 0.3.5 does, and replaces the package's
+# tails and its push off closed bounds (see forecast_guards.py)
 forecast_guards.install()
 
 # AskNews's free tournament tier allows 1,000 calls a month. The template's
@@ -113,9 +114,10 @@ RESEARCH_RETRY_MARGIN = timedelta(minutes=45)
 # Such a question now waits once for the next run and fresh research, unless it closes
 # within RESEARCH_RETRY_MARGIN. Once only, remembered between runs in the research watch's
 # file (research_watch.waited), so a fault that empties every reply costs one extra
-# research round per question at most (about $0.19 and one AskNews call), never a run of
-# them. Only runs with that file (the scheduled tournament runs) wait: a Test Bot or Cup
-# run has no later run to wait for. Rob approved the wait on 2026-11-08 ("All
+# research round per question at most (about $0.21, or $0.40 with two long pages, and one
+# AskNews call), never a run of them. Only runs with that file (the scheduled tournament
+# runs) wait: a Test Bot or Cup run has no later run to wait for. Rob approved the wait on
+# 2026-11-08 ("All
 # recommended"); waiting once, waiting on a failure too and leaving the run green were
 # Claude's choices, which he ratified that evening, along with the details (keeping the
 # waits as page URLs in the watch's file, no wait after a spend-limit refusal; README, Why).
@@ -200,27 +202,38 @@ ANTHROPIC_SEARCH_TOOL = {
     "max_uses": 5,
     "allowed_callers": ["direct"],
 }
-# No fee for a fetch; a page is billed as input, capped at 8,000 tokens. A fetch that fails
-# still counts. RESEARCH_WEB_FETCH=false turns it off without a code change.
+# use_cache=False opens the page as it is now. By default Anthropic may hand back a stored
+# copy: 17 of 161 reports said theirs was old, some by more than two months (December 2026
+# audit). web_fetch_20260309 is the first version that takes it. No fee for a fetch; a page
+# is billed as input. Its cap of 25,000 tokens holds about 100 kB of prose but only about
+# 40 kB of numbers, and it cuts the end off, so a long daily table can still lose its newest
+# rows (a PDF isn't capped). Two pages that long cost about $0.10 to $0.13 a question more
+# than under the 8,000 of s6. A fetch that fails still counts. RESEARCH_WEB_FETCH=false turns
+# it off without a code change; only deleting the use_cache line brings stored copies back.
+# metaculus.com is never opened: opened live, each page is an automated visit, which its terms
+# of 2026-12-03 allow only through its API. Search results can still name its questions.
 ANTHROPIC_FETCH_TOOL = {
-    "type": "web_fetch_20260209",
+    "type": "web_fetch_20260309",
     "name": "web_fetch",
     "max_uses": 2,
-    "max_content_tokens": 8000,
+    "max_content_tokens": 25000,
+    "use_cache": False,
+    "blocked_domains": ["metaculus.com"],
     "citations": {"enabled": True},
     "allowed_callers": ["direct"],
 }
 # RESEARCH_TOOLS, written mode:searches. direct is the default. basic is the older
 # versions, which call directly by default. filtered is the tools as they ran before
-# 2026-11-04: filtered:4 sends exactly that request, the system note included (none). Each
-# direct use can take a server round and a paused reply is thrown away whole (litellm
-# can't continue it), so searches + fetches + the final answer stay within the server's
-# 10 rounds. The trial never reached them.
+# 2026-11-04: filtered:4 sends that request, the system note included (none), with only
+# metaculus.com blocked since. Each direct use can take a server round and a paused reply is
+# thrown away whole (litellm can't continue it), so searches + fetches + the final answer stay
+# within the server's 10 rounds. The trial never reached them.
 RESEARCH_TOOL_MODES = ("direct", "basic", "filtered")
 DEFAULT_RESEARCH_TOOLS = "direct:5"
 MAX_RESEARCH_SEARCHES = 6
 BASIC_SEARCH_TYPE = "web_search_20250305"
 BASIC_FETCH_TYPE = "web_fetch_20250910"
+FILTERED_FETCH = {"type": "web_fetch_20260209", "max_content_tokens": 8000}
 # The allowance and the order to spend it in, as a system note on this route alone: the
 # shared brief also goes to :online and Perplexity
 TOOL_NOTE = (
@@ -448,7 +461,8 @@ class ResearchHealth:
     # members, so it would otherwise show nowhere but the log
     forecasters: dict[str, SourceTally] = field(default_factory=dict)
     # The same forecasts by question (question_key), then by model: a question forecast
-    # with none of them opens one issue (extras_alert)
+    # with none of them opens one issue, and so does a model that gave none this run
+    # (extras_alert)
     extras_by_question: dict[str, dict[str, SourceTally]] = field(default_factory=dict)
 
     def record(self, source: str, error: str | None = None) -> None:
@@ -588,8 +602,11 @@ def anthropic_research_tools() -> list[dict]:
     if mode in ("filtered", "basic"):
         search.pop("allowed_callers")
         fetch.pop("allowed_callers")
+        fetch.pop("use_cache")  # neither mode's fetch version takes it
     if mode == "basic":
         search["type"], fetch["type"] = BASIC_SEARCH_TYPE, BASIC_FETCH_TYPE
+    if mode == "filtered":
+        fetch.update(FILTERED_FETCH)
     return [search] + ([fetch] if _env_flag("RESEARCH_WEB_FETCH", True) else [])
 
 
@@ -636,7 +653,7 @@ def tool_rules(tools: list[dict]) -> str | None:
     return note.format(
         allowance=(
             f"You have {allowance} and {pages} for this question, and no more."
-            " A fetch that fails still counts."
+            " A fetch that fails still counts, and metaculus.com can't be fetched."
         ),
         first="open it first: fetch its link, or spend one search finding it.",
         counted="search and fetch",
@@ -672,7 +689,7 @@ class AnthropicSearchLlm(GeneralLlm):
       research reached the forecasters (and the posted comment) with every URL dropped.
     - Cache the search loop. One cache marker on the prompt is enough for Anthropic to
       cache each round of search results for the next search in the same request, read
-      at a tenth of the input price, instead of billing every round again in full. The
+      at a twentieth of the input price, instead of billing every round again in full. The
       prompt itself is too short to cache.
     - Turn away a reply that stopped early (CUT_SHORT). GeneralLlm accepts any text, so
       a reply holding only "I'll search for this." counted as research. It comes back
@@ -2333,37 +2350,61 @@ def topup_alert(meter: budget.SpendMeter) -> list[str]:
     return ["- Opened an issue to tell Rob that Metaculus's credits were topped up."] if opened else []
 
 
+def _error_counts(found: Counter) -> str:
+    return ", ".join(f"{e} ×{n}" if n > 1 else e for e, n in found.most_common())
+
+
+# The reply came, but its answer couldn't be read: a ValidationError is a number answer the
+# package refuses (in the wrong unit, say). One cut off or blank is a NoReply instead
+UNREADABLE = {"ValueError", "ValidationError"}
+
+
 def extras_alert(health: ResearchHealth, forecast: set[str]) -> list[str]:
-    """One issue when a question was forecast with none of its extra forecasters'
-    forecasts: every one asked of them for it failed, so it went out on the bot's own
-    model alone (a refused OpenRouter key, say). `forecast` holds the questions (by
-    question_key) whose forecast went through this run. One failed forecast beside another
-    that worked is normal and only annotated (health_warnings). Lines for the run page.
-    Telling only, after the forecasts are posted: this never raises."""
+    """Issues for extra forecasters that stopped answering. `forecast` holds the questions
+    (by question_key) whose forecast went through this run; only those count.
+    - One when a question was forecast with none of its extras' forecasts: every one asked
+      of them for it failed, so it went out on the bot's own model alone (a refused
+      OpenRouter key, say).
+    - One for each model that gave no forecast on any question this run while another extra
+      still answered on at least one of them (too little credit for every call at once,
+      say). A question the first issue names isn't told twice.
+    A model that failed on one question and worked on another is only annotated
+    (health_warnings), and so is a run's one answer that came back but couldn't be read
+    (UNREADABLE): that model isn't silent. Lines for the run page. Telling only, after the
+    forecasts are posted: this never raises."""
+    notes: list[str] = []
     try:
+        asked = {key: models for key, models in health.extras_by_question.items() if key in forecast}
         alone = [
-            key
-            for key, models in health.extras_by_question.items()
-            if key in forecast and not any(tally.worked for tally in models.values())
+            key for key, models in asked.items() if not any(tally.worked for tally in models.values())
         ]
-        if not alone:
-            return []
-        errors: dict[str, Counter] = {}
-        for key in alone:
-            for model, tally in health.extras_by_question[key].items():
-                errors.setdefault(model, Counter()).update(tally.failures)
-        failures = [
-            f"`{model}`: " + ", ".join(f"{e} ×{n}" if n > 1 else e for e, n in found.most_common())
-            for model, found in errors.items()
-        ]
-        opened = alerts.extras_silent(alone, failures)
-        return [
-            f"- {len(alone)} question(s) forecast without the extra forecasters: every one of"
-            " their forecasts failed." + (" Opened an issue to tell Rob." if opened else "")
-        ]
+        if alone:
+            errors: dict[str, Counter] = {}
+            for key in alone:
+                for model, tally in asked[key].items():
+                    errors.setdefault(model, Counter()).update(tally.failures)
+            failures = [f"`{model}`: {_error_counts(found)}" for model, found in errors.items()]
+            opened = alerts.extras_silent(alone, failures)
+            notes.append(
+                f"- {len(alone)} question(s) forecast without the extra forecasters: every one of"
+                " their forecasts failed." + (" Opened an issue to tell Rob." if opened else "")
+            )
+        for model in dict.fromkeys(model for models in asked.values() for model in models):
+            tallies = {key: models[model] for key, models in asked.items() if model in models}
+            missed = [key for key in tallies if key not in alone]
+            if health.forecasters[model].worked or not missed:
+                continue
+            found = sum((tallies[key].failures for key in missed), Counter())
+            if sum(found.values()) == 1 and set(found) <= UNREADABLE:
+                continue
+            opened = alerts.extra_silent(model, missed, _error_counts(found))
+            notes.append(
+                f"- {len(missed)} question(s) forecast without {model}: every forecast asked of"
+                " it this run failed." + (" Opened an issue to tell Rob." if opened else "")
+            )
     except Exception as e:
         logger.warning(f"Extra forecasters' alert failed ({type(e).__name__})")
-        return []
+    return notes
 
 
 def comment_alerts(questions: list[MetaculusQuestion], failed: dict[int, str]) -> list[str]:
