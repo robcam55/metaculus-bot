@@ -554,6 +554,9 @@ class RunPage(unittest.TestCase):
         self.assertIn("1 of 3 gave a forecast. $1.20 in all, $0.60 and 400 seconds a question.", page)
         numbers = af.read(answer(RISING, 1, 2), numeric())
         self.assertRegex(af.short(numbers), r"^2\d\.\d+ / 4\d\.?\d* / 6\d\.\d+$")
+        # a level beyond an open end is shown as beyond it, not as the end itself
+        curve = [af.Percentile(value=10.0, percentile=0.02), af.Percentile(value=80.5, percentile=0.13)]
+        self.assertEqual([af._level(curve, p) for p in (0.01, 0.13, 0.5)], ["<10", "80.5", ">80.5"])
 
 
 if __name__ == "__main__":

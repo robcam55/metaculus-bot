@@ -85,7 +85,7 @@ LAST_START_S = 25 * 60
 STARTED = time.monotonic()  # when the program started, shared by the run's passes
 
 # How many questions the silent mode answers before it stops by itself. Rob approved "about
-# 20" on 2026-12-17; each costs his key about $0.67
+# 20" on 2026-12-17; each costs his key about $0.70 to $1
 SILENT_QUESTIONS = 20
 
 # Never another forecast of the same question
@@ -497,17 +497,25 @@ def even_blend(panel: Any, own: Any, question: MetaculusQuestion) -> Any:
     )
 
 
+def _level(cdf: list[Percentile], level: float) -> str:
+    """The value at one level of a curve, or which end of the range it lies beyond."""
+    mark, at = "", float(np.interp(level, [p.percentile for p in cdf], [p.value for p in cdf]))
+    if level < cdf[0].percentile:
+        mark = "<"
+    elif level > cdf[-1].percentile:
+        mark = ">"
+    return mark + (f"{at:,.4g}" if abs(at) < 1e4 else f"{at:,.0f}")
+
+
 def short(value: Any) -> str:
-    """A forecast in a few words, for the run page."""
+    """A forecast in a few words, for the run page. For a number: its 10%, 50% and 90% levels."""
     if value is None:
         return "-"
     if isinstance(value, PredictedOptionList):
         top = sorted(value.to_dict().items(), key=lambda item: -item[1])[:3]
         return ", ".join(f"{name[:30]} {p:.0%}" for name, p in top).replace("|", "/")
     if isinstance(value, NumericDistribution):
-        cdf = value.get_cdf()
-        at = np.interp([0.1, 0.5, 0.9], [p.percentile for p in cdf], [p.value for p in cdf])
-        return " / ".join(f"{x:,.4g}" if abs(x) < 1e4 else f"{x:,.0f}" for x in at)
+        return " / ".join(_level(value.get_cdf(), level) for level in (0.1, 0.5, 0.9))
     return f"{float(value):.1%}"
 
 
