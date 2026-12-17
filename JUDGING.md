@@ -157,6 +157,24 @@ the plan Rob approved on 2026-12-17 had it ship that week.
   its window again at s7.
 - The repeated answers and the alert are bug fixes (rule 6).
 
+**J. The second forecaster (`agent_forecaster.py`).** Claude's proposal of 2026-12-17, written
+before it ran on any live question; Rob hasn't ratified it. Whether its forecasts count is his
+decision. These rules say what to tell him.
+- The silent run. At 20 questions, recommend going on if at least 18 were answered, none ran
+  past its time limit without being stopped, and the average cost was $0.90 or less. Its
+  scores don't decide this: 20 questions can't see a gain of 3 points.
+- The sealed test of 2026-12-17: 72 questions answered by the audit's own agents before any of
+  them resolved (`forward/PROTOCOL.md` in the December audit's folder on Rob's PC). Recommend
+  against the blend only if the even average scores clearly worse than what the bot posted
+  (rule 3). About 60 have resolved by 12-27; that reading is partial, and the final one comes
+  after 2027-01-08.
+- Once it counts, under a setup of its own (rule 4). Read the "Second forecaster" table, which
+  pairs the even average with the panel on the same questions, at 60 and again at 120
+  questions. Recommend turning it off only if the average is clearly worse. A gain of 3 points
+  won't show at 60, where the difference is known to about ±2.5.
+- The by-setup rows and the leaderboard don't decide it (rule 5).
+- Rule D reads the panel's own forecast, blended or not, so it goes on as before.
+
 ## Recording verdicts
 
 Each Monday's review gives each rule a verdict: keep, revert or wait. Each verdict comes with
