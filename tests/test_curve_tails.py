@@ -151,6 +151,21 @@ class CurveTails(unittest.TestCase):
         self.assertFalse(everyone)
         self.assertLess(p[:100].sum(), 0.1)
 
+    def test_mixture_keeps_two_camps_at_an_open_bound(self):
+        # three just past the top and two just inside it: the curves stop at the bound, so the
+        # middle one's range has almost no width there
+        past = [[101, 102, 104, 106, 109, 112], [101.5, 102.5, 104, 106, 108, 111], [101, 102.5, 104.5, 107, 110, 113]]
+        inside = [[90, 92, 94, 96, 98, 99], [89, 91, 93, 95, 97, 98.5]]
+        for flip in (False, True):
+            answers = [[100 - v for v in reversed(a)] for a in past + inside] if flip else past + inside
+            p, everyone = pooled(answers, 0, 100)
+            self.legal(p, True, True)
+            self.assertTrue(everyone)
+            self.assertLess(p[0 if flip else -1], 0.7)
+        # one far inside is still left out
+        p, everyone = pooled(past + [[40, 41, 42, 43, 44, 45]], 0, 100)
+        self.assertFalse(everyone)
+
 
 if __name__ == "__main__":
     unittest.main()

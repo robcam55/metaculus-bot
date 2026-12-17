@@ -143,7 +143,8 @@ the plan Rob approved on 2026-12-17 had it ship that week.
   draws from the same answers were saved first, in `forward/curve/` of the December audit's
   folder on Rob's PC (SHA-256 `e2620176a8d6efe0` posted, `d0dd8a4bd1b2284e` new). When all 33
   have resolved, score both, once (50 x ln of the ratio). If the new curve is clearly worse
-  (rule 3), recommend the package's tails back. Otherwise the verdict is "no large harm seen",
+  (rule 3), recommend the package's tails back, but not its whole method: the straight lines in
+  `_cdf_at` also repair a fault (README, s7). Otherwise the verdict is "no large harm seen",
   not "keep": 33 questions can't see a loss under about 4 points.
 - Live pages are judged by two counts from the research reports, not by peer score. First,
   the page opens that failed, from each report's own tally in the Spend line (22 of 92 under

@@ -287,6 +287,15 @@ def _band(heights: np.ndarray) -> tuple[float, float]:
     return float(low), float(high)
 
 
+def _stated_band(prediction: NumericDistribution) -> tuple[float, float]:
+    """The same two places as the forecaster stated them, which can lie beyond the bounds."""
+    low, high = (
+        prediction._nominal_location_to_cdf_location(p.value)
+        for p in prediction.get_percentiles_at_target_heights([0.1, 0.9])
+    )
+    return low, high
+
+
 def mixture(
     predictions: list[NumericDistribution], question: NumericQuestion | DateQuestion,
     *, diagnostics: bool = True,
@@ -296,10 +305,12 @@ def mixture(
     10th-to-90th range lies clear of the pointwise-median CDF's, by more than half the
     width of that one, is left out first: that is a misread unit, say, which would put a
     third of the mass in the wrong place (the median ignores it). Ordinary disagreement is
-    what the mixture is for and stays in. The half width is since s7: the package's low,
-    flat tails made every range here that much wider than its forecaster stated, and the
-    tails of `_cdf_at` don't. With fewer than three forecasts nothing is left out, since
-    there's no majority to judge by.
+    what the mixture is for and stays in. The half width is since s7, whose curves have
+    narrower ranges than the package's: with it the rule leaves out about as many as
+    before. The width is the one the forecasts stated where that is more, because the
+    curves end at the question's bounds: when most forecasts lie past an open bound, the
+    middle curve's range there is cut to almost nothing. With fewer than three forecasts
+    nothing is left out, since there's no majority to judge by.
     A short answer (see short_answer) is only reported: one warning line gives the lowest
     and highest level each one stated. Nothing is left out for being short, so the mixture
     is exactly what it was before, and the report can't fail the forecast."""
@@ -309,7 +320,8 @@ def mixture(
     kept = list(range(len(predictions)))
     if len(predictions) >= 3:
         low, high = _band(np.median(heights, axis=0))
-        slack = (high - low) / 2
+        stated_low, stated_high = np.median([_stated_band(p) for p in predictions], axis=0)
+        slack = max(high - low, float(stated_high - stated_low)) / 2
         inside = [
             i
             for i, (bottom, top) in enumerate(map(_band, heights))
