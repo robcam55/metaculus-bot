@@ -362,7 +362,8 @@ mistyped value turns it off with an annotation and doesn't stop the bot.
 
 **What it is told.** The question's own text, background, criteria and fine print, today's
 date, and AskNews's headlines as leads to check. Never the panel's web research, the panel's
-forecasts or the question's address. It can't open metaculus.com.
+forecasts or the question's address. It can't open metaculus.com, or two sites that publish
+what other bots forecast there.
 
 **What one question may use.** 8 searches, 10 pages of up to 25,000 tokens each, code, and 8
 addresses it worked out itself. A PDF comes whole, however long it is. The searches and pages

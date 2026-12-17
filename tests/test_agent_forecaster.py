@@ -135,14 +135,15 @@ class Conversation(unittest.TestCase):
     def test_what_it_may_open(self):
         listed = {tool["name"]: tool for tool in af.tools(False)}
         for name in ("web_search", "web_fetch"):
-            self.assertEqual(listed[name]["blocked_domains"], ["metaculus.com"])
+            self.assertEqual(listed[name]["blocked_domains"], ["metaculus.com", "hugo0.com", "forecast.agenticlearning.ai"])
             self.assertEqual(listed[name]["allowed_callers"], ["direct"])
         self.assertIs(listed["web_fetch"]["use_cache"], False)
         self.assertEqual({t["name"]: t for t in af.tools(True)}["web_fetch"]["allowed_callers"], ["direct", "code_execution_20260120"])
         for address in (
             "https://www.metaculus.com/questions/1/", "http://metaculus.com", "https://METACULUS.com./x", "ftp://a.example/x",
             "javascript:alert(1)", "https://user:pass@a.example/", "https://a.example/a b", "https://localhost/x", "a.example/x",
-            "https://a.example/" + "x" * 250, "", None, {"a": 1},
+            "https://a.example/" + "x" * 250, "", None, {"a": 1}, "https://hugo0.com/oracle", "https://www.hugo0.com/",
+            "https://forecast.agenticlearning.ai/metaculus",
         ):
             with self.assertRaises(ValueError, msg=str(address)):
                 af.openable(address)
@@ -390,7 +391,7 @@ class Brief(unittest.TestCase):
         for told in (alone, both):
             self.assertNotRegex(told, r"<the \w+>")
             self.assertIn(f"at most {af.MAX_SEARCHES} searches and {af.MAX_PAGES} pages", told)
-            self.assertIn("another bot or person made for this same question", told)
+            self.assertIn("another bot or person made for this question", told)
 
     def test_which_questions(self):
         self.assertTrue(af.asks(binary()))
