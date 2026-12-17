@@ -7,8 +7,9 @@ time its event happens, mentioning the repository's owner. Later runs find an is
 the same title, open or closed (for Rob's own key, the extra forecasters and the
 Cloudflare clock, open), and open nothing. Each title
 names what makes the event new: a new credit limit after a Metaculus top-up, a new
-month for Rob's own key or the extra forecasters, a new week for research that keeps
-coming back degraded, or the question whose forecast posted without its comment.
+month for Rob's own key or the extra forecasters (all of them, or one by its model), a new
+week for research that keeps coming back degraded, or the question whose forecast posted
+without its comment.
 
 No forecasting-tools import here, so the offline checks can exercise it directly.
 """
@@ -193,6 +194,30 @@ def extras_silent(questions: list[str], failures: list[str]) -> bool:
         " no longer served. The run's log and the \"Extra forecaster\" table on its page show"
         " each failure. Leave this issue open until the extra forecasters answer again, then"
         " close it: if they stop again, a new issue opens.",
+        open_only=True,
+    )
+
+
+def extra_silent(model: str, questions: list[str], errors: str) -> bool:
+    """One extra forecaster that gave no forecast this run while another still answered.
+    Until s7 only an annotation on a green run said so: Gemini was missing on 24 of the 29
+    questions from 2026-12-15 to 12-17, and after the first, which lost both models, nothing
+    was told. `errors` counts error types, never a key. One issue per model and month; like
+    extras_silent it counts only while open."""
+    return raise_alert(
+        f"An extra forecaster returned no forecasts: {model.removeprefix('openrouter/')} ({_month()})",
+        f"{len(questions)} question(s) in one run were forecast without `{model}`"
+        f" (`EXTRA_FORECASTERS`, on your own OpenRouter key): every forecast asked of it failed"
+        f" ({errors}), while another extra forecaster still answered.\n\n"
+        f"Questions: {', '.join(questions)}.{_run_link()}\n\n"
+        "The forecasts still posted, with one voice fewer, and the run stays green on purpose."
+        " Check the key's credit at openrouter.ai first: each call reserves the price of its"
+        " longest allowed reply, so a low balance refuses the dearer model while the cheaper"
+        " one still answers. Otherwise the model's id may no longer be served, or its provider"
+        " is down. The run's log and the \"Extra forecaster\" table on its page show each"
+        " failure. If it was one passing error, the next run's table shows the model working"
+        " again. Leave this issue open until it answers, then close it: if it stops again, a"
+        " new issue opens.",
         open_only=True,
     )
 

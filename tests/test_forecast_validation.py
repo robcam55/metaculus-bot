@@ -87,6 +87,32 @@ class AnswerTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 fv.binary_probability(text)
 
+    def test_binary_answer_stated_twice(self):
+        # the same number each time is one answer: the reply that failed on 2026-12-15
+        for text, value in [
+            ("Probability: 12%\n\nProbability: 12%", 0.12),
+            ("(h) **Probability: 12%**\nChecked both ways.\nProbability: 12.0%", 0.12),
+            ("Probability: 0.4\nMore.\nP(Yes) = 40%", 0.4),
+            ("My final forecast is 7%\nProbability: 7%\nProbability: 7%", 0.07),
+            ("Probability: 0.5%\nProbability: 0.5%", 0.01),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(fv.binary_probability(text), value)
+        variant = "Probability: 70%\nFinal answer: 70%"
+        self.assertIsNone(fv.binary_probability(variant))
+        self.assertEqual(fv.binary_block(variant), "Final answer: 70%")
+        self.assertEqual(fv.checked_binary(variant, 0.7), 0.7)
+        # two numbers are still no answer, however close, and so are an unclear repeat and a
+        # reply that goes on after its answer
+        for text in [
+            "Probability: 12%\nProbability: 13%", "Probability: 0.2%\nProbability: 0.4%",
+            "Probability: 12%\nProbability: 15%\nProbability: 12%", "Probability: 1\nProbability: 1",
+            "Probability: 1\nProbability: 1%", "Probability: 120%\nProbability: 12%",
+            "Probability: 12%\nProbability: 12%\nThat is my answer.", "Probability: 12%\nProbability:",
+        ]:
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                fv.binary_probability(text)
+
     def test_named_options_order_labels_markdown_and_floor(self):
         names = ["Red", "> 5", "Other"]
         for text in [

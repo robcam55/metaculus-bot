@@ -29,7 +29,7 @@ the same questions) and in process checks (did research arrive, were questions m
 ## The setups
 
 The scorecard's "By setup" rows group each forecast by the setup live when its scored run posted it,
-from the dated list in `setups.py`.
+from the dated list in `setups.py`. From s6 on, each forecast's summary names its setup.
 
 | Setup | Live from (UTC) | What changed |
 |---|---|---|
@@ -38,6 +38,8 @@ from the dated list in `setups.py`.
 | s3 | 2026-11-01 13:17 | GPT-6.1 Sol and Gemini 4 Argon join as members (`EXTRA_FORECASTERS`, [#16](https://github.com/robcam55/metaculus-bot/pull/16)) |
 | s4 | 2026-11-04 17:03 | Research tools called directly ([#17](https://github.com/robcam55/metaculus-bot/pull/17)) |
 | s5 | 2026-11-09 00:10 | Empty web research waits once for the next run ([#20](https://github.com/robcam55/metaculus-bot/pull/20)) |
+| s6 | 2026-12-13 04:13 | Outcome checks, validated answers and the split research trial ([#33](https://github.com/robcam55/metaculus-bot/pull/33)) |
+| s7 | when [#35](https://github.com/robcam55/metaculus-bot/pull/35) merged | Number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted |
 
 ## Rules for every change
 
@@ -130,6 +132,17 @@ whether their second try found web research. Minimum: 6 waits.
 
 **H. Kinds of question.** The kinds table is descriptive. At a dozen questions per kind, a
 gap under about 12 points is noise. No change is made from one kind's row alone.
+
+**I. The s7 fixes.** Claude's proposal of 2026-12-17, written before any s7 forecast; Rob
+hasn't ratified it. s7 changes two areas at once (aggregation and research), so the by-setup
+row can't tell them apart, and at about a point a question it couldn't see either.
+- The number curve has a paired test. On 33 number questions open on 2026-12-17, the posted
+  curve and the curve the new code draws from the same answers were both saved before any of
+  them resolved. Once they resolve, score both (50 x ln of the ratio). If the new curve is
+  clearly worse (rule 3), recommend the package's tails back. Otherwise keep it.
+- Live pages are judged as rule F judges tools, not by peer score: how many reports call the
+  page they opened old (17 of 161 before), and how many fetches fail.
+- The repeated answers and the alert are bug fixes (rule 6).
 
 ## Recording verdicts
 

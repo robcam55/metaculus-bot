@@ -62,14 +62,8 @@ _VARIANT = re.compile(
 )
 
 
-def binary_block(reasoning: str) -> str:
-    lines = [line.replace("**", "").strip() for line in _lines(reasoning)]
-    if any(_PROB.fullmatch(line) or _VARIANT.fullmatch(line) for line in lines[:-1]):
-        raise ValueError("Multiple final binary answers")
-    return lines[-1]
-
-
-def _decimal(match: re.Match) -> float:
+def _stated(match: re.Match) -> float:
+    """The probability an answer line gives, as written: no clamp yet."""
     value = float(match[1])
     if value == 1 and not match[2]:
         raise ValueError("Ambiguous unmarked probability of one")
@@ -77,7 +71,26 @@ def _decimal(match: re.Match) -> float:
         value /= 100
     if not 0 <= value <= 1:
         raise ValueError("Invalid binary probability")
-    return max(.01, min(.99, value))
+    return value
+
+
+def binary_block(reasoning: str) -> str:
+    """The reply's last line. A reply may state its answer more than once only if every
+    statement gives the number its last line gives: one that repeats itself is clear, and
+    one that says two numbers isn't (since s7; before, any repeat failed the forecast)."""
+    lines = [line.replace("**", "").strip() for line in _lines(reasoning)]
+    answers = [_PROB.fullmatch(line) or _VARIANT.fullmatch(line) for line in lines]
+    earlier = [match for match in answers[:-1] if match]
+    if earlier and (
+        not answers[-1]
+        or any(not math.isclose(_stated(match), _stated(answers[-1]), abs_tol=1e-9) for match in earlier)
+    ):
+        raise ValueError("Multiple final binary answers")
+    return lines[-1]
+
+
+def _decimal(match: re.Match) -> float:
+    return max(.01, min(.99, _stated(match)))
 
 
 def binary_probability(reasoning: str) -> float | None:

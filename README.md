@@ -8,18 +8,22 @@ questions a season against professional forecasters, with no money at risk.
 
 ## Evaluating the s6 changes
 
-The first forecast summary in each report now carries an explicit `Setup: s6` line.
-The new code checks whether a binary event may have qualified already and separates the
-event window from forecast close and adjudication. All research settings use these
-changes. The panel sizes, model choices, mixture and spending limits stay the same.
+The first forecast summary in each report carries an explicit setup line: `Setup: s6`
+from 2026-12-13, and `Setup: s7` since the fixes in the 2026-12-17 entry under "Why it's
+built this way". The s6 code checks whether a binary event may have qualified already
+and separates the event window from forecast close and adjudication. All research
+settings use these changes. The panel sizes, model choices, mixture and spending limits
+stay the same.
 
-**Answer checks.** Standard final probabilities and option lists are read directly.
-For supported variants, the parser sees only the final lines and its output must agree
-with them. Numeric and date forecasts still use the parser for units and times. The bot
+**Answer checks.** Standard final probabilities and option lists are read directly. For
+supported variants, the parser sees only the final lines and its output must agree with
+them. Numeric and date forecasts still use the parser for units and times. The bot
 checks the levels, ordering, plain numbers and ISO dates. A reported cutoff, missing
-answer, ambiguous labels or inconsistent parse fails that member. A completed curve
-with fewer levels still follows the existing short-answer policy. Watch member failures
-and missed questions when first running this version.
+answer, ambiguous labels or inconsistent parse fails that member. A yes/no reply that
+states its answer more than once passes when every statement gives the same number
+(since s7); two different numbers still fail it. A completed curve with fewer levels
+still follows the existing short-answer policy. Watch member failures and missed
+questions when first running this version.
 
 ### Trying the research changes
 
@@ -176,7 +180,8 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
   - **Alerts as GitHub issues.** The bot opens an issue, which emails the repository's
     owner, the first time the credits fall below $15, when they run out, when your own
     key hits its spend limit or is rejected, when a question goes out with none of the
-    extra forecasters' forecasts, when a forecast posts without its comment, and when the
+    extra forecasters' forecasts, when one of those models answers nothing in a run while
+    another still does, when a forecast posts without its comment, and when the
     Cloudflare clock stops. Each event opens one issue, never again for the same credit
     limit or question, so there's no stream of red runs. Your key's alerts, the extra
     forecasters' and the clock's count only while their issue is open: close it once
@@ -187,11 +192,12 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
     `ASKNEWS_ARTICLES` change this without a code change.
   - A search-backed model: Sonnet 5.5 with OpenRouter's `:online` (Anthropic's own web search,
     which Metaculus's credits cover). On your own key, Sonnet 5.5 calls Anthropic's web
-    search and fetch tools directly (`web_search_20260209` and `web_fetch_20260209`, with
+    search and fetch tools directly (`web_search_20260209` and `web_fetch_20260309`, with
     `allowed_callers`, not from inside code), up to five searches and two page fetches a
     question, with a note giving that allowance and an order of priorities. Each round of
     results is cached for the next search, and its sources are kept (pages it opened
-    listed first when cited). A page runs up to 8,000 tokens; `RESEARCH_WEB_FETCH=false`
+    listed first when cited). A page is opened as it is now, not from a stored copy
+    (`use_cache: false`), and runs up to 25,000 tokens; `RESEARCH_WEB_FETCH=false`
     turns fetch off. Or Perplexity, with its own key. Its prompt carries the question's
     background, and asks for:
     - the source the resolution criteria name, opened first where it can be: its latest
@@ -250,7 +256,10 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
   with several 0% options, or a sum a little off 100%, failed on every retry (parsed
   leniently now, each option floored at 1%). A number or date answer whose percentiles
   stop short of the 10th or the 90th gets a warning line in the run log; nothing is
-  left out for being short.
+  left out for being short. The same file draws the tails of a number or date curve: they
+  fade from the density the forecaster stated, where the package dropped to a low straight
+  line right at the 10th and 90th percentiles, and a value stated at a closed bound stays
+  there (since s7).
 - **Forecast prompts with specific rules.**
   - Yes/no: restate exactly what must happen, by when and per which source; an outside
     view, with a yearly base rate converted to the days left (from a share of years or a
@@ -474,7 +483,8 @@ newer local litellm once hid a call that crashes on the pinned one.
        question: whether a question goes ahead depends on the bot's own forecasts alone,
        and extras never carry a question by themselves. The run page counts the failures
        and annotates them, and a question that goes out with none of its extras' forecasts
-       opens one issue. A list set without the key turns the extras off with an
+       opens one issue, as does a model that answers nothing in a run while another still
+       does. A list set without the key turns the extras off with an
        annotation; on the Test Bot it stops the run.
 
 The Test Bot's `research_tools` input tries a research tool setting on your key for one
@@ -561,7 +571,7 @@ The main architectural choices and the reasons behind them. Each links to where 
   - **Rob's key's alerts, and the stopped clock's, count only while open.** After he raises a limit or replaces a key and closes the issue, a second stop the same month would otherwise stay silent, the bot paused with every run green.
   - **Read twice before opening.** On 2026-10-22 one list read in about 590 came back without the existing issue, and #10 duplicated #9.
   - **Two failures that told no one (2026-11-24).** The 2026-11-12 [design review](https://claude.ai/artifact/S74Ts4ARAnva1rCqqYopcZ) found two faults that would have shown only as an annotation on a green run or a wrongly worded red run. Neither had happened in the records it read: every one of 144 resolved questions had its comment. Each now opens an issue. Both only tell: a failure inside the new code is caught and logged, and no forecast, retry or skip changes. The extra forecasters' issue opens after every forecast of the run is posted. A comment's issue opens at the end of its own pass, so in a run with two passes it holds the second pass back by a few seconds (two reads of the issue list three seconds apart, then one post) for each comment lost in the first.
-    - **The extra forecasters gone quiet.** If OpenRouter refuses Rob's key, or the extra models' ids stop being served, questions post on the Claude forecasts alone, the run stays green, and the scorecard's paired rows for the other models (rule D) stop growing. A question that goes out with none of its extra forecasters' forecasts now opens one issue, which names each model and its error type, never a key. One failed forecast beside another that worked opens nothing: that is normal, and the run page already annotates it. So one model that stops answering while another still does is not announced by an issue; the annotation and the run page's table still show it. The issue is titled by month and counts only while open, like those for Rob's key: the cause is his to fix, and a repeat after he closes it is news.
+    - **The extra forecasters gone quiet.** If OpenRouter refuses Rob's key, or the extra models' ids stop being served, questions post on the Claude forecasts alone, the run stays green, and the scorecard's paired rows for the other models (rule D) stop growing. A question that goes out with none of its extra forecasters' forecasts now opens one issue, which names each model and its error type, never a key. Until s7 one model that stopped answering while another still did opened nothing and showed only in the annotation and the run page's table; the 2026-12-17 entry says what it opens now. The issue is titled by month and counts only while open, like those for Rob's key: the cause is his to fix, and a repeat after he closes it is news.
     - **A forecast without its comment.** `forecasting-tools` posts the forecast and then the comment, as two requests. If the comment still fails after the package's three retries, the question now counts as forecast, so no later run adds the comment, and Metaculus requires comments for prizes (how it treats one missing comment isn't known). The run was already red, but it called the question failed while its forecast stood. Now one issue per question names it, and the run's log holds the comment's full text, so Rob can add it by hand. The bot retries nothing itself and skips the same questions as before: the review's card asked only for an alert. Its reports left a later retry of the comment to Rob, because that means storing the comment's text between runs, and advised against any cap on attempts.
 
   — Rob approved a low-credit warning in chat on 2026-10-11. Claude proposed failing the run; the issue form replaced that on finding the email stream it would cause, in [#6](https://github.com/robcam55/metaculus-bot/pull/6); not otherwise ratified. The open-only rule and the second read are from Claude's 2026-10-28 health review, with Rob's go-ahead that day, in [#13](https://github.com/robcam55/metaculus-bot/pull/13). The research alert was Claude's proposal, which Rob ratified on 2026-11-04; see the 2026-11-04 entry. The two alerts of 2026-11-24 are from card 5 ("Small defects, none seen on record") of the [design review](https://claude.ai/artifact/S74Ts4ARAnva1rCqqYopcZ), which asked for one alert when the outside models vanish and a small alert for a comment that fails; Rob answered "Yes, fix them" in chat on 2026-11-24 to that card's defects. The details were Claude's design choices; not otherwise ratified: alerting per question that went out with none of its extras' forecasts (not per model, as the review's reports proposed, or per failed call), and only for questions whose forecast went through; the monthly title and counting that issue only while open; one issue per question for a missing comment, open or closed, opened at the end of its pass; writing the comment's text to the run's log; linking the run in both issues; a line on the run page for each; and watching the comment through a subclass of the package's client that raises the same error as before.
@@ -597,7 +607,7 @@ The main architectural choices and the reasons behind them. Each links to where 
 - **Guards for forecasting-tools 0.2.92, and a numeric mixture (`forecast_guards.py`).**
   - **Why guards.** Offline, one forecaster's answer could sink a whole question after its research was paid for, or freeze the run: numeric percentiles repeated at an open lower bound, and confident multiple-choice answers with several 0% options. Neither had happened live by 2026-10-28; each would have cost a question every time it did. 0.3.5 fixes the freeze but not the failed aggregation, and moving the lock mid-season was judged riskier than the bot-side guards.
   - **Why a mixture.** Language models' numeric ranges run too narrow: nominal 90% intervals cover about 79% of outcomes at best (QuantSightBench, 2026). The package's pointwise median keeps one forecast's width; the mean CDF widens exactly where the forecasts disagree, and under the log score the plain mean never scores below their average. On the 3 resolved numeric and discrete questions with every forecaster's percentiles on 2026-10-28, it beat the median on all 3, by 0.03 nats on average, too few to show anything. A forecast whose 10th-to-90th range doesn't overlap the others' at all is left out first, so a misread unit can't cost a third of the mass; ordinary disagreement stays in. Conditional questions' numeric legs still use the package's median (the bot tournaments ask none).
-  - **Short number answers: a warning line only (2026-11-24).** The prompts ask each forecaster for six percentiles, from the 10th to the 90th. The package accepts any two, and builds each tail from the outermost one stated: an answer that stops at the 80th percentile puts 10% beyond an open upper bound where a complete one puts 5%, and one that stops at the 40th puts 30%. The [design review](https://claude.ai/artifact/S74Ts4ARAnva1rCqqYopcZ) of 2026-11-12 found no such answer in 141 Opus number forecasts and had nothing on file for the two outside models. A count on 2026-11-24, from the review data saved that day (runs from 2026-10-05 to 2026-11-03), found none in 328 forecasts on number questions, 35 each from the two outside models. Now, when a number or date answer's lowest stated level is above 10, or its highest is below 90, the run log gets one warning line (`Numeric mixture: 1 short forecast(s) for <question>, handled as before`) with its lowest and highest stated level. Nothing that is posted changes: no answer is left out for being short, so the question's forecast is exactly what it was before. The levels in between are not checked, so an answer given as 5, 25, 50, 75 and 95 is complete.
+  - **Short number answers: a warning line only (2026-11-24).** The prompts ask each forecaster for six percentiles, from the 10th to the 90th. The package accepts any two, and builds each tail from the outermost one stated: an answer that stops at the 80th percentile puts 10% beyond an open upper bound where a complete one puts 5%, and one that stops at the 40th puts 30% (with s7's tails about half of each: 5%, 2.5% and 15%). The [design review](https://claude.ai/artifact/S74Ts4ARAnva1rCqqYopcZ) of 2026-11-12 found no such answer in 141 Opus number forecasts and had nothing on file for the two outside models. A count on 2026-11-24, from the review data saved that day (runs from 2026-10-05 to 2026-11-03), found none in 328 forecasts on number questions, 35 each from the two outside models. Now, when a number or date answer's lowest stated level is above 10, or its highest is below 90, the run log gets one warning line (`Numeric mixture: 1 short forecast(s) for <question>, handled as before`) with its lowest and highest stated level. Nothing that is posted changes: no answer is left out for being short, so the question's forecast is exactly what it was before. The levels in between are not checked, so an answer given as 5, 25, 50, 75 and 95 is complete.
     - **Why only a line.** The review's card said to fail the one forecast. Tried offline in that form, two short answers among the bot's own three failed the whole question, which posts today. A second form was built in [#31](https://github.com/robcam55/metaculus-bot/pull/31) and checked by Claude's skeptic reviews: leave the short answer out where the forecasts are combined, while more than half of the answers are complete. It could not cost a question its forecast, but it changed how forecasts are combined, for a fault never seen, and it let the extras' share of a post grow. The line makes the first short answer visible; a guard can be built from that pull request's earlier commits if one ever arrives.
     - **What the line does not do.** It can't name the model, because the mixture sees only the distributions; the posted comment shows whose list was short. Nothing counts the lines or opens an issue, so one is seen only by someone reading the run log. A question with a single forecast, and a conditional question's numeric legs, don't go through the mixture and get no line.
 
@@ -656,6 +666,13 @@ The main architectural choices and the reasons behind them. Each links to where 
   - **After data.** The amendments were proposed on 2026-11-12 from the 11-09 review, before any later-setup row had been read, but ratified on 11-23, after the reviews of 11-16 and 11-23 had printed rows for s3 and four questions from s4 on. JUDGING.md records them as changes made after data. On the 11-23 rows the old and new wording give the same verdicts.
 
   — Rob's choice of 2026-11-23 in chat ("All recommended"), option A of decision 2 on the [design review](https://claude.ai/artifact/S74Ts4ARAnva1rCqqYopcZ). That page put to him the frozen by-tournament baseline, the "no large harm seen" wording, rule C's row, counting unit, start at s4, 12-of-20 line and offline-test remedy, leaving beyond-bound outcomes out, rule D's row, splitting member rows by setup, and the 120-day window. The baseline figures changed between the page (FutureEval +19.2 over 30) and the merge (+16.0 over 41) because 11 more s1 questions resolved; using every s1 question on file was Claude's choice, as were the mean-percentile definition of a question's range and the 19, 27 and 34 counts; not otherwise ratified.
+- **Three fixes, and an alert for each outside model (s7, 2026-12-17).** An audit in December 2026 looked for points the bot leaves on the table. These are its small, cheap findings; the larger one, a forecaster that does its own research, is a separate change.
+  - **Number curves without a step.** The package joins the six stated percentiles with straight lines and runs on to the question's bounds, so at the 10th and 90th percentiles the probability drops about eightfold (the median of 1,213 edges at open bounds), at a point where no forecaster put a step. On the 169 scored number questions the outcome landed just past those edges 21 times, where the curve expected 12.3. The tail is now the average of that straight line and one that starts at the density the forecaster stated and fades. Replayed on the same 169 questions it scores +2.7 ± 0.9 a question, but a few large misses make most of that. The honest expectation is about +1.5 a number question (0.5 to 3), and about -1.4 if the old curve was exactly right. The package also moved a value stated at a closed bound 1% of the range inside it, which emptied the first bucket when the likeliest answer was 0; that value now stays at the bound. `_cdf_at` in `forecast_guards.py` replaces the package's method at start-up, as the bounded standardization does.
+  - **Live pages, up to 25,000 tokens.** Web fetch may hand back a stored copy unless told not to. 17 of 161 research reports said the page they opened was an old one, some by more than two months. Those questions averaged +2.7 ± 2.9 against +9.3 ± 1.6 for the rest, which suggests a cost and doesn't prove one. `web_fetch_20260309` is the first version that takes `use_cache: false`. The cap rose from 8,000 tokens because a long file lost its newest rows: NOAA's monthly El Niño table was cut off at 2011. Two full pages add about $0.09 a question at most. There are still two fetches, for the server's 10 rounds. `filtered:4` still sends the request as it ran before 2026-11-04, the old version and cap included; `basic` takes the new cap but has no such setting.
+  - **An answer stated twice.** Since s6 a yes/no reply with two answer lines failed even when both gave the same number: 5 of the 144 replies from 12-13 to 12-16. One question failed for it on 12-15 and waited for a later run. A reply whose answer lines all agree now passes.
+  - **One issue for each silent model.** On 12-15 both outside models failed on one question, for want of credit on Rob's OpenRouter key, and the existing alert opened [issue 34](https://github.com/robcam55/metaculus-bot/issues/34). From that question to 12-17 Gemini 4 Argon was missing on 24 of 29 and GPT-6.1 Sol on 6, and nothing more was told, because one of the two usually still answered. Now a model that gives no forecast on any question of a run, while another still answers on one of them, opens an issue titled by model and month, which counts only while open. A model that fails on one question and works on another in the same run is only annotated, as before. So is a run's one answer that came back but couldn't be read: that caused all four single failures from 11-04 to 12-05, and the model wasn't silent. Most runs carry one question, so one passing outage can open an issue; its text says how to tell.
+
+  — Rob's go-ahead of 2026-12-17 in chat ("Build it"), to changes 3, 4 and 5 and the alert on the [December audit](https://claude.ai/artifact/7u8Ls1kiZH2fzkJPRWzjP2), built in [#35](https://github.com/robcam55/metaculus-bot/pull/35). Claude's choices, not otherwise ratified: the tail's formula, the 25,000-token cap, what counts as the same number, and the alert's rule (one run, one model), title and text.
 - **New Claude models flagged daily, never switched to automatically (`model_watch.py`).** Rob asked on 2026-10-28 to evaluate each new Claude release so the bot doesn't fall behind, by auto-update or at least a notice. A notice was chosen over an automatic switch for four reasons. Anthropic's model ids are fixed versions with no "latest" alias. Haiku 5.5 and Sonnet 5.5 each rejected a setting the bot sent, which would have failed every question until fixed. A new tier can cost far more (Fable 5.1 is 2.5 times Opus 5.5). And litellm must know a new model's price before the spend figures work. The check lists models through Anthropic's Models API, which costs nothing, and opens one issue per model released after 2026-10-28. The Test Bot's trial inputs let a new model be tried on bot-testing-area questions, which the rules allow, before a switch. Quality isn't judged by backtests, because a newer model may have seen the outcomes in training. In [#13](https://github.com/robcam55/metaculus-bot/pull/13).
 
   — Claude's 2026-10-28 health review; Rob's go-ahead that day, built in [#13](https://github.com/robcam55/metaculus-bot/pull/13).

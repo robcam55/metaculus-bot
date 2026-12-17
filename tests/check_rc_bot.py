@@ -198,7 +198,11 @@ def check_routing() -> None:
         # web_search_20250305
         assert d["researcher"].litellm_kwargs["tools"] == [main.ANTHROPIC_SEARCH_TOOL, main.ANTHROPIC_FETCH_TOOL]
         assert d["researcher"].litellm_kwargs["tools"][0]["type"] == "web_search_20260209"
-        assert main.ANTHROPIC_FETCH_TOOL["type"] == "web_fetch_20260209"
+        # the page as it is now, not a stored copy: web_fetch_20260309 is the first version
+        # that takes use_cache
+        assert main.ANTHROPIC_FETCH_TOOL["type"] == "web_fetch_20260309"
+        assert main.ANTHROPIC_FETCH_TOOL["use_cache"] is False
+        assert main.ANTHROPIC_FETCH_TOOL["max_content_tokens"] == 25000
         assert main.ANTHROPIC_SEARCH_TOOL["allowed_callers"] == ["direct"]
         assert main.ANTHROPIC_FETCH_TOOL["allowed_callers"] == ["direct"]
         assert main.ANTHROPIC_SEARCH_TOOL["max_uses"] == 5
@@ -1526,22 +1530,26 @@ def check_comment_alert() -> None:
     assert exited is None and LAST["alerts"] == [] and "without its comment" not in summary, (exited, LAST)
 
     # through main.main(): a question that went out with none of its extra forecasters'
-    # forecasts opens the extras' issue; with one of them back, nothing; and nothing for a
-    # question whose forecast failed, since it did not go out at all
+    # forecasts opens the extras' issue; with one of them back, the silent one's own issue;
+    # with both back, nothing; and nothing for a question whose forecast failed, since it
+    # did not go out at all
     sol, argon = "openrouter/openai/gpt-6.1-sol", "openrouter/google/gemini-4-argon"
     extras = dict(EXTRA_FORECASTERS=f"{sol},{argon}", OPENROUTER_OWN_API_KEY="sk-or-own-fake")
     real_record = main.ResearchHealth.record
-    for argon_error, failed, alerted in (
-        ("AuthenticationError", (), True),
-        (None, (), False),
-        ("AuthenticationError", (url,), False),
+    both = ("The extra forecasters returned no forecasts (20", "- 1 question(s) forecast without the extra forecasters")
+    one = ("An extra forecaster returned no forecasts: openai/gpt-6.1-sol (20", f"- 1 question(s) forecast without {sol}:")
+    for sol_error, argon_error, failed, told in (
+        ("AuthenticationError", "AuthenticationError", (), both),
+        ("AuthenticationError", None, (), one),
+        (None, None, (), None),
+        ("AuthenticationError", "AuthenticationError", (url,), None),
     ):
 
         def record(self, source, error=None):
             """The fake run's one search per question, plus question 4's two extra forecasts."""
             real_record(self, source, error)
             if url not in self.extras_by_question:
-                self.record_forecast(sol, "AuthenticationError", url)
+                self.record_forecast(sol, sol_error, url)
                 self.record_forecast(argon, argon_error, url)
 
         try:
@@ -1553,9 +1561,10 @@ def check_comment_alert() -> None:
             main.ResearchHealth.record = real_record  # type: ignore[method-assign]
         assert bool(exited) is bool(failed), exited
         assert f"- Extra forecasters: {sol}, {argon}." in summary, summary
-        note = "- 1 question(s) forecast without the extra forecasters" in summary
-        assert note is alerted and len(LAST["alerts"]) == int(alerted), (summary, LAST)
-        assert all(t.startswith("The extra forecasters returned no forecasts (20") for t in LAST["alerts"]), LAST
+        for case in (both, one):
+            assert (case[1] in summary) is (case is told), (case, summary)
+        assert len(LAST["alerts"]) == int(told is not None), LAST
+        assert told is None or LAST["alerts"][0].startswith(told[0]), LAST
     print("comment alert: ok")
 
 
@@ -1962,8 +1971,8 @@ def check_extra_forecasters() -> None:
             [report] = asyncio.run(b.forecast_questions([q], return_exceptions=True))
             assert not isinstance(report, BaseException) and abs(report.prediction - 0.3) < 1e-9, report
         # a question that went out with none of its extras' forecasts opens one issue, which
-        # names each model and its error type; one extra failing beside one that worked
-        # opens none, and neither does a question that failed
+        # names each model and its error type; a model that gave no forecast all run beside
+        # one that still answered opens one of its own; a question that failed opens none
         alive = FakeLlm("Probability: 60%", model=argon)
         opened: list[tuple] = []
         real_alert = alerts.raise_alert
@@ -1972,7 +1981,21 @@ def check_extra_forecasters() -> None:
             b = question_bot(["Probability: 30%"] * 3, [dead(sol), alive])
             [report] = asyncio.run(b.forecast_questions([q], return_exceptions=True))
             assert not isinstance(report, BaseException), report
-            assert main.extras_alert(b.research_health, {q.page_url}) == [] and opened == [], opened
+            assert main.extras_alert(b.research_health, set()) == [] and opened == [], opened
+            assert main.extras_alert(b.research_health, {q.page_url}) == [
+                f"- 1 question(s) forecast without {sol}: every forecast asked of it this run"
+                " failed. Opened an issue to tell Rob."
+            ]
+            [(title, body, kw)] = opened
+            assert re.fullmatch(
+                r"An extra forecaster returned no forecasts: openai/gpt-6\.1-sol \(20\d\d-\d\d\)", title
+            ), title
+            assert kw == {"open_only": True}, kw
+            assert f"without `{sol}`" in body and "failed (RuntimeError), while another" in body, body
+            # the error's type only, never its text; the model that answered isn't named
+            assert f"Questions: {q.page_url}." in body and "402" not in body.split("Questions:")[0], body
+            assert argon not in body, body
+            opened.clear()
             b = question_bot(["Probability: 30%"] * 3, [dead(sol), dead(argon)])
             [report] = asyncio.run(b.forecast_questions([q], return_exceptions=True))
             assert not isinstance(report, BaseException) and abs(report.prediction - 0.3) < 1e-9, report
@@ -1988,6 +2011,47 @@ def check_extra_forecasters() -> None:
             # the error's type only, never its text (on GitHub the body also links the run,
             # whose id is a number of its own, so only the part before it is searched)
             assert f"Questions: {q.page_url}." in body and "402" not in body.split("Questions:")[0], body
+            # over a run's questions: a model that worked on one of them is only annotated; a
+            # question with no extra at all is told by the first issue alone; each model that
+            # gave nothing elsewhere has an issue of its own, counting only those questions
+            def tell(asked, forecast):
+                opened.clear()
+                health = main.ResearchHealth()
+                for key, models in asked.items():
+                    for model, errors in models.items():
+                        for error in errors:
+                            health.record_forecast(model, error, key)
+                return main.extras_alert(health, forecast), [title.split(" (20")[0] for title, *_ in opened]
+
+            both, one = "The extra forecasters returned no forecasts", "An extra forecaster returned no forecasts: "
+            terra = "openrouter/x/terra"
+            lines, titles = tell({"q1": {sol: [None], argon: ["Timeout"]}, "q2": {sol: [None], argon: [None]}}, {"q1", "q2"})
+            assert lines == [] and titles == [], (lines, titles)
+            # two draws of one model on a question: one that worked is enough
+            lines, titles = tell({"q1": {sol: ["Timeout", None], argon: [None]}}, {"q1"})
+            assert lines == [] and titles == [], (lines, titles)
+            lines, titles = tell({"q1": {sol: [None], argon: ["APIError"]}, "q2": {sol: [None], argon: ["APIError", "Timeout"]}}, {"q1", "q2"})
+            assert titles == [one + "google/gemini-4-argon"], titles
+            assert lines[0].startswith(f"- 2 question(s) forecast without {argon}:") and "failed (APIError ×2, Timeout)" in opened[0][1], opened
+            # one answer that came back but couldn't be read isn't silence; two of them, or one
+            # beside a refused call, are told
+            for errors, told in ((["ValueError"], []), (["ValueError", "APIError"], [one + "google/gemini-4-argon"])):
+                lines, titles = tell({"q1": {sol: [None], argon: errors}}, {"q1"})
+                assert titles == told and len(lines) == len(told), (lines, titles)
+            lines, titles = tell({q: {sol: [None], argon: ["ValueError"]} for q in ("q1", "q2")}, {"q1", "q2"})
+            assert titles == [one + "google/gemini-4-argon"], titles
+            lines, titles = tell({"q1": {sol: ["APIError"], argon: ["APIError"]}, "q2": {sol: [None], argon: ["APIError"]}}, {"q1", "q2"})
+            assert titles == [both, one + "google/gemini-4-argon"], titles
+            assert "Questions: q1." in opened[0][1] and "Questions: q2." in opened[1][1], opened
+            # the question it worked on failed later: that answer still shows the model is alive
+            # only when its question went through, so a lone miss beside it is told
+            lines, titles = tell({"q1": {sol: [None], argon: [None]}, "q2": {sol: [None], argon: ["APIError"]}}, {"q2"})
+            assert titles == [one + "google/gemini-4-argon"], titles
+            lines, titles = tell(
+                {"q1": {sol: ["APIError"], argon: ["APIError"], terra: [None]}, "q2": {sol: ["APIError"], argon: [None], terra: [None]}},
+                {"q1", "q2"},
+            )
+            assert titles == [one + "openai/gpt-6.1-sol"], titles
             # the alert itself failing never reaches the run
             alerts.raise_alert = lambda title, body, **kw: 1 / 0  # type: ignore[assignment]
             assert main.extras_alert(b.research_health, {q.page_url}) == []
@@ -2332,11 +2396,13 @@ def check_guards() -> None:
     def dist(values, question=q):
         return NumericDistribution.from_question(pcts(values), question)
 
-    # P10 = P20 at an open lower bound with a concentrated middle: 0.2.92's CDF loop never
-    # ended and froze the run. Bounded, it raises (a watchdog kills the check if not)
+    # a CDF that falls at its start (as 0.2.92 drew P10 = P20 at an open lower bound) with a
+    # concentrated middle: the package's loop never ended and froze the run. Bounded, it
+    # raises (a watchdog kills the check if not)
+    falling = [0.5, 0.0] + [0.9 + 0.05 * i / 198 for i in range(199)]
     faulthandler.dump_traceback_later(60, exit=True)
     try:
-        dist([0, 0, 5, 5.2, 20, 30]).get_cdf()
+        fg._standardize_cdf_bounded(dist([1, 2, 5, 9, 20, 30]), falling)
     except ValueError as e:
         assert "Could not standardize CDF" in str(e), e
     else:
@@ -2344,7 +2410,8 @@ def check_guards() -> None:
     finally:
         faulthandler.cancel_dump_traceback_later()
 
-    # spreading the repeat keeps the CDF increasing, so that answer forecasts normally
+    # that answer forecasts normally, with its repeat spread or not
+    assert dist([0, 0, 5, 5.2, 20, 30]).get_cdf()
     spread = fg.spread_repeats(pcts([0, 0, 5, 5.2, 20, 30]), q)
     assert all(close(p.value, v) for p, v in zip(spread, [0, 1e-4, 5, 5.2, 20, 30])), spread
     cdf = NumericDistribution.from_question(spread, q).get_cdf()
@@ -2495,12 +2562,12 @@ def check_short_answers() -> None:
     def same(mixed, expected: list[float]) -> bool:
         return all(abs(m.percentile - x) < 1e-9 for m, x in zip(mixed.declared_percentiles, expected))
 
-    # what the package makes of an answer that stops at the 40th percentile: 30% beyond the
-    # open upper bound, where a complete answer puts 5%; one that stops at the 80th, 10%
+    # what the curve makes of an answer that stops at the 40th percentile: 15% beyond the
+    # open upper bound, where a complete answer puts 2.5%; one that stops at the 80th, 5%
     a, b, c, d = (dist(full, shift=s) for s in (0, 10, 20, 30))
     cut = dist(without(0.6, 0.8, 0.9))
-    assert abs((1 - heights(cut)[-1]) - 0.30) < 0.01 and abs((1 - heights(a)[-1]) - 0.05) < 0.01
-    assert abs((1 - heights(dist(without(0.9)))[-1]) - 0.10) < 0.01
+    assert abs((1 - heights(cut)[-1]) - 0.15) < 0.01 and abs((1 - heights(a)[-1]) - 0.025) < 0.01
+    assert abs((1 - heights(dist(without(0.9)))[-1]) - 0.05) < 0.01
 
     with env(ANTHROPIC_API_KEY="x"):
         bot = main.RcForecastBot(publish_reports_to_metaculus=False)
@@ -2873,8 +2940,8 @@ def check_own_key_research() -> None:
             assert body["tools"] == [
                 {"type": "web_search_20260209", "name": "web_search", "max_uses": 5,
                  "allowed_callers": ["direct"]},
-                {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 2,
-                 "max_content_tokens": 8000, "citations": {"enabled": True},
+                {"type": "web_fetch_20260309", "name": "web_fetch", "max_uses": 2,
+                 "max_content_tokens": 25000, "use_cache": False, "citations": {"enabled": True},
                  "allowed_callers": ["direct"]},
             ], body["tools"]  # fmt: skip
             # litellm 1.80.10 names the fetch beta in place of any other; the Test Bot
@@ -3002,6 +3069,8 @@ def check_research_tools() -> None:
         tools = main.anthropic_research_tools()
         assert [t["type"] for t in tools] == ["web_search_20250305", "web_fetch_20250910"], tools
         assert tools[0]["max_uses"] == 5 and all("allowed_callers" not in t for t in tools), tools
+        # the old fetch version has no use_cache (Anthropic rejects a setting it doesn't know)
+        assert "use_cache" not in tools[1] and tools[1]["max_content_tokens"] == 25000, tools
     with env(RESEARCH_TOOLS="filtered:4"):
         assert main.anthropic_research_tools() == [search, fetch]
     with env(RESEARCH_TOOLS="direct:4"):
@@ -3014,6 +3083,7 @@ def check_research_tools() -> None:
         assert main.research_tools() == ("direct", 5)
     assert main.ANTHROPIC_SEARCH_TOOL["max_uses"] == 5, "a mode must not change the constants"
     assert main.ANTHROPIC_SEARCH_TOOL["allowed_callers"] == ["direct"]
+    assert main.ANTHROPIC_FETCH_TOOL["use_cache"] is False and main.ANTHROPIC_FETCH_TOOL["max_content_tokens"] == 25000
     for bad in ("direct:0", "direct:7", "direct", "fast", "fast:5", "direct:five", "direct:²"):
         with env(RESEARCH_TOOLS=bad):
             try:

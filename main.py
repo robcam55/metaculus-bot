@@ -200,13 +200,19 @@ ANTHROPIC_SEARCH_TOOL = {
     "max_uses": 5,
     "allowed_callers": ["direct"],
 }
-# No fee for a fetch; a page is billed as input, capped at 8,000 tokens. A fetch that fails
-# still counts. RESEARCH_WEB_FETCH=false turns it off without a code change.
+# use_cache=False opens the page as it is now. By default Anthropic may hand back a stored
+# copy: 17 of 161 reports said theirs was old, some by more than two months (December 2026
+# audit). web_fetch_20260309 is the first version that takes it. No fee for a fetch; a page
+# is billed as input. Its cap of 25,000 tokens holds about 100 kB of text, so a long table
+# isn't cut short; two pages that long cost about $0.09 a question more than under the
+# 8,000 of s6. A fetch that fails still counts. RESEARCH_WEB_FETCH=false turns it off
+# without a code change.
 ANTHROPIC_FETCH_TOOL = {
-    "type": "web_fetch_20260209",
+    "type": "web_fetch_20260309",
     "name": "web_fetch",
     "max_uses": 2,
-    "max_content_tokens": 8000,
+    "max_content_tokens": 25000,
+    "use_cache": False,
     "citations": {"enabled": True},
     "allowed_callers": ["direct"],
 }
@@ -221,6 +227,7 @@ DEFAULT_RESEARCH_TOOLS = "direct:5"
 MAX_RESEARCH_SEARCHES = 6
 BASIC_SEARCH_TYPE = "web_search_20250305"
 BASIC_FETCH_TYPE = "web_fetch_20250910"
+FILTERED_FETCH = {"type": "web_fetch_20260209", "max_content_tokens": 8000}
 # The allowance and the order to spend it in, as a system note on this route alone: the
 # shared brief also goes to :online and Perplexity
 TOOL_NOTE = (
@@ -448,7 +455,8 @@ class ResearchHealth:
     # members, so it would otherwise show nowhere but the log
     forecasters: dict[str, SourceTally] = field(default_factory=dict)
     # The same forecasts by question (question_key), then by model: a question forecast
-    # with none of them opens one issue (extras_alert)
+    # with none of them opens one issue, and so does a model that gave none this run
+    # (extras_alert)
     extras_by_question: dict[str, dict[str, SourceTally]] = field(default_factory=dict)
 
     def record(self, source: str, error: str | None = None) -> None:
@@ -588,8 +596,11 @@ def anthropic_research_tools() -> list[dict]:
     if mode in ("filtered", "basic"):
         search.pop("allowed_callers")
         fetch.pop("allowed_callers")
+        fetch.pop("use_cache")  # neither mode's fetch version takes it
     if mode == "basic":
         search["type"], fetch["type"] = BASIC_SEARCH_TYPE, BASIC_FETCH_TYPE
+    if mode == "filtered":
+        fetch.update(FILTERED_FETCH)
     return [search] + ([fetch] if _env_flag("RESEARCH_WEB_FETCH", True) else [])
 
 
@@ -2333,37 +2344,56 @@ def topup_alert(meter: budget.SpendMeter) -> list[str]:
     return ["- Opened an issue to tell Rob that Metaculus's credits were topped up."] if opened else []
 
 
+def _error_counts(found: Counter) -> str:
+    return ", ".join(f"{e} ×{n}" if n > 1 else e for e, n in found.most_common())
+
+
 def extras_alert(health: ResearchHealth, forecast: set[str]) -> list[str]:
-    """One issue when a question was forecast with none of its extra forecasters'
-    forecasts: every one asked of them for it failed, so it went out on the bot's own
-    model alone (a refused OpenRouter key, say). `forecast` holds the questions (by
-    question_key) whose forecast went through this run. One failed forecast beside another
-    that worked is normal and only annotated (health_warnings). Lines for the run page.
-    Telling only, after the forecasts are posted: this never raises."""
+    """Issues for extra forecasters that stopped answering. `forecast` holds the questions
+    (by question_key) whose forecast went through this run; only those count.
+    - One when a question was forecast with none of its extras' forecasts: every one asked
+      of them for it failed, so it went out on the bot's own model alone (a refused
+      OpenRouter key, say).
+    - One for each model that gave no forecast on any question this run while another extra
+      still answered on at least one of them (too little credit for the dearer model, say).
+      A question the first issue names isn't told twice.
+    A model that failed on one question and worked on another is only annotated
+    (health_warnings), and so is a run's one answer that came back but couldn't be read (a
+    ValueError): that model isn't silent. Lines for the run page. Telling only, after the
+    forecasts are posted: this never raises."""
+    notes: list[str] = []
     try:
+        asked = {key: models for key, models in health.extras_by_question.items() if key in forecast}
         alone = [
-            key
-            for key, models in health.extras_by_question.items()
-            if key in forecast and not any(tally.worked for tally in models.values())
+            key for key, models in asked.items() if not any(tally.worked for tally in models.values())
         ]
-        if not alone:
-            return []
-        errors: dict[str, Counter] = {}
-        for key in alone:
-            for model, tally in health.extras_by_question[key].items():
-                errors.setdefault(model, Counter()).update(tally.failures)
-        failures = [
-            f"`{model}`: " + ", ".join(f"{e} ×{n}" if n > 1 else e for e, n in found.most_common())
-            for model, found in errors.items()
-        ]
-        opened = alerts.extras_silent(alone, failures)
-        return [
-            f"- {len(alone)} question(s) forecast without the extra forecasters: every one of"
-            " their forecasts failed." + (" Opened an issue to tell Rob." if opened else "")
-        ]
+        if alone:
+            errors: dict[str, Counter] = {}
+            for key in alone:
+                for model, tally in asked[key].items():
+                    errors.setdefault(model, Counter()).update(tally.failures)
+            failures = [f"`{model}`: {_error_counts(found)}" for model, found in errors.items()]
+            opened = alerts.extras_silent(alone, failures)
+            notes.append(
+                f"- {len(alone)} question(s) forecast without the extra forecasters: every one of"
+                " their forecasts failed." + (" Opened an issue to tell Rob." if opened else "")
+            )
+        for model in dict.fromkeys(model for models in asked.values() for model in models):
+            tallies = {key: models[model] for key, models in asked.items() if model in models}
+            missed = [key for key in tallies if key not in alone]
+            if any(tally.worked for tally in tallies.values()) or not missed:
+                continue
+            found = sum((tallies[key].failures for key in missed), Counter())
+            if len(missed) == 1 and set(found) == {"ValueError"}:
+                continue
+            opened = alerts.extra_silent(model, missed, _error_counts(found))
+            notes.append(
+                f"- {len(missed)} question(s) forecast without {model}: every forecast asked of"
+                " it this run failed." + (" Opened an issue to tell Rob." if opened else "")
+            )
     except Exception as e:
         logger.warning(f"Extra forecasters' alert failed ({type(e).__name__})")
-        return []
+    return notes
 
 
 def comment_alerts(questions: list[MetaculusQuestion], failed: dict[int, str]) -> list[str]:

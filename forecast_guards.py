@@ -17,10 +17,14 @@ every forecast are paid for. The 2026-10-28 review reproduced each case offline:
   floors each option at 1%, which the validator then accepts unchanged.
 - Numeric and date: the package accepts any two percentiles, and puts an open bound
   halfway between the outermost stated level and 0% or 100%. An answer that stops at the
-  80th percentile so puts 10% beyond an open upper bound, not 5%. `short_answer` names
+  80th percentile so puts twice as much beyond an open upper bound. `short_answer` names
   such an answer, and `mixture` writes one warning line when it meets any. Nothing that
   is posted changes: none has been seen on record, so the line is there to show the
   first one (Rob's choice of 2026-11-24, "Warn only").
+- Numeric and date: past the outermost stated level (10 and 90) the package draws a
+  straight line to the bound, so probability drops about eightfold at a point where no
+  forecaster put a step; and it moves a value at a closed bound 1% of the range inside it,
+  so a likely 0 mm of rain leaves the first bucket. `_cdf_at` replaces both rules.
 
 Numeric forecasts are combined with `mixture`, the mean of the forecasters' CDFs, rather
 than the package's pointwise median. The median keeps the spread of a single forecast,
@@ -34,6 +38,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import logging
+import math
 import re
 
 import numpy as np
@@ -57,6 +62,8 @@ MIN_OPTION_PROBABILITY = 0.01
 # A forecast whose probabilities sum this far from 100% is more likely misparsed than
 # misadded, so it fails rather than being rescaled
 MAX_SUM_ERROR = 0.02
+# How far inside a closed bound a value stated at it counts, as a share of the range
+CLOSED_BOUND_GAP = 1e-6
 
 
 def _standardize_cdf_bounded(self, cdf: list[float] | np.ndarray) -> list[float]:
@@ -153,11 +160,60 @@ def _standardize_cdf_bounded(self, cdf: list[float] | np.ndarray) -> list[float]
     return cdf.tolist()
 
 
+def _tail(distance: float, bound: float, mass: float, scale: float, is_open: bool) -> float:
+    """The probability still further out than `distance` past the outermost stated level,
+    which has `mass` beyond it and lies `bound` from the question's bound: the average of
+    the package's straight line and an exponential that starts at the density the
+    forecaster stated between the last two levels (`scale` = mass / that density). The
+    straight half keeps at least a quarter of `mass` beyond an open bound. At a closed
+    bound both halves reach zero, and the exponential is a straight line when the bound is
+    closer than `scale`."""
+    share = min(1.0, distance / bound)
+    if is_open:
+        return mass * (1 - share / 2 + math.exp(-distance / scale)) / 2
+    rate = max(0.0, 1 / scale - 1 / bound)
+    return mass * (1 - share) * (1 + math.exp(-distance * rate)) / 2
+
+
+def _cdf_at(self, cdf_location: float) -> float:
+    """The unstandardized CDF at a location from 0 (lower bound) to 1 (upper bound), in
+    place of 0.2.92's `_get_cdf_at` and its `_add_explicit_upper_lower_bound_percentiles`.
+    Straight lines between the stated levels, as there; `_tail` past the outermost ones. A
+    value at or beyond a closed bound counts as just inside it, not 1% of the range inside."""
+    places, levels = [], []
+    for p in self.declared_percentiles:
+        value = p.value
+        if not self.open_lower_bound:
+            value = max(value, self.lower_bound)
+        if not self.open_upper_bound:
+            value = min(value, self.upper_bound)
+        place = self._nominal_location_to_cdf_location(value)
+        if not self.open_lower_bound:
+            place = max(place, CLOSED_BOUND_GAP)
+        if not self.open_upper_bound:
+            place = min(place, 1 - CLOSED_BOUND_GAP)
+        places.append(place)
+        levels.append(p.percentile)
+    # no sharper than 5% of the stated width or half a bin, so tied levels don't make a wall
+    least = max(0.05 * (places[-1] - places[0]), 0.5 / ((self.cdf_size or NumericDefaults.DEFAULT_CDF_SIZE) - 1))
+    if cdf_location < places[0]:
+        mass = levels[0]
+        scale = max(mass * (places[1] - places[0]) / (levels[1] - levels[0]), least)
+        return _tail(places[0] - cdf_location, places[0], mass, scale, self.open_lower_bound)
+    if cdf_location > places[-1]:
+        mass = 1 - levels[-1]
+        scale = max(mass * (places[-1] - places[-2]) / (levels[-1] - levels[-2]), least)
+        return 1 - _tail(cdf_location - places[-1], 1 - places[-1], mass, scale, self.open_upper_bound)
+    return float(np.interp(cdf_location, places, levels))
+
+
 def install() -> None:
-    """Bounds 0.2.x's CDF standardisation, as 0.3.5 does. Later versions carry it already."""
+    """Bounds 0.2.x's CDF standardisation, as 0.3.5 does (later versions carry it already),
+    and replaces its tails and its push off closed bounds (see _cdf_at)."""
     version = importlib.metadata.version("forecasting-tools")
     if version.startswith("0.2."):
         NumericDistribution._standardize_cdf = _standardize_cdf_bounded  # type: ignore[method-assign]
+        NumericDistribution._get_cdf_at = _cdf_at  # type: ignore[method-assign]
 
 
 def spread_repeats(

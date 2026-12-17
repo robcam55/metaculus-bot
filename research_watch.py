@@ -38,7 +38,9 @@ TRIP = 6
 # open about 3 hours and MiniBench rounds bring a few dozen, so 200 covers several days
 WAITED_KEPT = 200
 # Fresh input tokens (the prompt less cache reads) under which billed searches can't have
-# reached the reply. In 10-31 to 11-03's blackouts the most any reply wrote was 14,443
+# reached the reply. In 10-31 to 11-03's blackouts the most any reply wrote was 14,443.
+# Those ran in filtered mode, the only one whose results can get lost, and it still caps a
+# page at 8,000 tokens: direct mode's 25,000 (s7) can't hide a blackout there
 FRESH_FLOOR = 15000
 
 
