@@ -41,7 +41,12 @@ def _append(record: dict) -> None:
     path = Path(os.environ["SUBMISSION_LOG"])
     data = json.dumps(record, allow_nan=False, separators=(",", ":")).encode()
     line = _cipher().encrypt(data)
-    with path.open("ab") as out:
+    with path.open("ab+") as out:
+        # A run stopped in the middle of a line leaves no line break, and would take this one too
+        if out.tell():
+            out.seek(-1, os.SEEK_END)
+            if out.read(1) != b"\n":
+                out.write(b"\n")
         out.write(line + b"\n")
     # A per-run recovery copy is independent of the cumulative cache.
     with Path(f"{path}.updated").open("ab") as delta:
@@ -94,6 +99,9 @@ class Trace:
     members: dict[int, tuple[str, Any, bool]] = field(default_factory=dict)
     confirmed: dict | None = None
     evidence: list[str] = field(default_factory=list)
+    # Where the second forecaster ran: its run, and the panel's forecast alone
+    agent: tuple[dict, Any] | None = None
+    panel: Any = None
 
     def member(self, slot: int, model: str | None, value, independent: bool) -> None:
         self.members[slot] = (canonical(model) if model else "", value, independent)
@@ -135,6 +143,10 @@ class Trace:
                     "open_lower_bound": q.open_lower_bound,
                     "open_upper_bound": q.open_upper_bound,
                 }
+            if self.agent is not None:
+                run, value = self.agent
+                record["agent"] = {**run, "payload": None if value is None else _payload(value, q)}
+                record["panel"] = _payload(self.panel, q)
             # Drop every slot of one model. Recompute the trim/filter for each
             # remaining panel, only when all member identities are known.
             models = set(record["models"])
@@ -149,3 +161,17 @@ class Trace:
             _append(record)
         except Exception as exc:
             logger.warning("Confirmed forecast log unavailable (%s)", type(exc).__name__)
+
+    def save_try(self, run: dict) -> None:
+        """The second forecaster (agent_forecaster.py) worked on this question, and then nothing
+        was posted. The line has no question_id: nothing may read it as a submission."""
+        try:
+            _append({
+                "version": 1,
+                "agent_for": self.question.id_of_question,
+                "post_id": self.question.id_of_post,
+                "commit": os.getenv("GITHUB_SHA"),
+                "agent": run,
+            })
+        except Exception as exc:
+            logger.warning("Second forecaster's log line unavailable (%s)", type(exc).__name__)

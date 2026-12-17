@@ -39,7 +39,7 @@ from the dated list in `setups.py`. From s6 on, each forecast's summary names it
 | s4 | 2026-11-04 17:03 | Research tools called directly ([#17](https://github.com/robcam55/metaculus-bot/pull/17)) |
 | s5 | 2026-11-09 00:10 | Empty web research waits once for the next run ([#20](https://github.com/robcam55/metaculus-bot/pull/20)) |
 | s6 | 2026-12-13 04:13 | Outcome checks, validated answers and the split research trial ([#33](https://github.com/robcam55/metaculus-bot/pull/33)) |
-| s7 | when [#35](https://github.com/robcam55/metaculus-bot/pull/35) merged | Number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted |
+| s7 | 2026-12-17 16:19 | Number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted ([#35](https://github.com/robcam55/metaculus-bot/pull/35)) |
 
 ## Rules for every change
 
@@ -158,6 +158,47 @@ the plan Rob approved on 2026-12-17 had it ship that week.
   targeted half opens more pages, so read its result for s6 and s7 questions apart, or start
   its window again at s7.
 - The repeated answers and the alert are bug fixes (rule 6).
+
+**J. The second forecaster (`agent_forecaster.py`).** Claude's proposal of 2026-12-17, written
+before its trial; Rob hasn't ratified it. Whether its forecasts count is his decision. These
+rules say what to tell him.
+- The trial: 20 FutureEval and MiniBench questions that had closed and not resolved, in one run
+  of the Test Bot with `blend:both`, with nothing posted (README, "Second forecaster"). If its
+  forecasts are to count, then with the same kind. Recommend going on if at least 18 were
+  answered and none ran past its time limit without being stopped. The run page gives both. Its
+  scores don't decide this: 20 questions can't see a gain of 3 points. (The first version of this
+  rule, of the same day, had it run beside the panel on 20 live questions. That was dropped
+  before it ran: Metaculus asks bot makers not to test on open questions.)
+  **Result, 2026-12-17 ([run](https://github.com/robcam55/metaculus-bot/actions/runs/50134525044)):
+  20 of 20 answered, none past its limit (the slowest took 149 seconds), $0.70 each. By this
+  rule: recommend going on.**
+- What it costs is for Rob to weigh, so give it to him by the month: the trial's average times
+  170 questions, or 240 in a month with three MiniBench rounds, on top of the $70 or $99 the
+  other Claude calls cost. If the average is above $1.25 a question, show him smaller limits and
+  their cost beside it. At the trial's $0.70 that is about $119 or $168 more, so about $190 or
+  $270 in all.
+- The sealed test of 2026-12-17: 72 questions answered by the audit's own agents before any of
+  them resolved (`forward/PROTOCOL.md` in the December audit's folder on Rob's PC). Recommend
+  against the blend only if the even average scores clearly worse than what the bot posted
+  (rule 3). About 60 are due to resolve by 12-26, so the reading on 12-27 is partial, and the
+  final one comes after 2027-01-08. Those agents could load web data straight into their code, and
+  did on 61 of the 72. This forecaster's code can open pages only with `:both`, and then only
+  through the page tool, so it may do less well than that score.
+- The trial's answers are saved in the same folder, under `trial/`. Where its questions are also
+  in the sealed test, the two can be put side by side to see whether this forecaster answers like
+  those agents. Its own score proves nothing: it ran after the questions had closed, so it could
+  read later news.
+- Once its forecasts count, they get a setup of their own (rule 4). Read the "Second forecaster"
+  table, which pairs the even average with the panel on the same questions, at 60 and again at
+  120 questions. Recommend turning it off only if the average is clearly worse. A gain of 3
+  points won't show at 60, where the difference is known to about ±2.5.
+- The by-setup rows and the leaderboard don't decide it (rule 5).
+- The split research trial compares posted scores, and half of a blended forecast isn't the
+  panel's. So the weekly split table leaves blended questions out, and gets next to no new ones
+  once the blend is on.
+- Rules A to D judge the panel. So the scorecard leaves blended questions out of A's rows, out of
+  B's row for s2 on and out of D's rows for the posted aggregate, and C and the rest of D read the
+  panel's own forecasts. The row of the blend's own setup has them.
 
 ## Recording verdicts
 

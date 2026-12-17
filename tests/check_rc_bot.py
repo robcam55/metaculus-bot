@@ -56,6 +56,9 @@ KEYS = (
     "TRIAL_RESEARCHER_MODEL",
     "TRIAL_PARSER_MODEL",
     "TRIAL_EXTRA_FORECASTERS",
+    "TRIAL_AGENT",
+    "TRIAL_CLOSED",
+    "AGENT_MODE",
     "EXTRA_FORECASTERS",
     "OPENROUTER_OWN_API_KEY",
     "METACULUS_TOKEN",
@@ -514,6 +517,12 @@ def run_main(
 
         def get_all_open_questions_from_tournament(self, tournament_id):
             return list(questions.get(tournament_id, []))
+
+        async def get_questions_matching_filter(self, wanted):
+            (tournament_id,), (status,) = wanted.allowed_tournaments, wanted.allowed_statuses
+            assert wanted.group_question_mode == "unpack_subquestions", "the parts of a group would be left out"
+            assert set(wanted.allowed_types) == {"binary", "multiple_choice", "numeric", "discrete"}, wanted.allowed_types
+            return list(questions.get((status, tournament_id), []))
 
     async def fake_forecast(bot, qs, return_exceptions=False):
         calls.append(
@@ -2110,6 +2119,155 @@ def check_extra_forecasters() -> None:
     assert [(c.model, c.cost) for c in ledger.calls] == [(argon, 0.0012)], ledger.calls
     assert main.spend_on(ledger.calls, {argon}) == 0.0012 and main.spend_on(ledger.calls, {sol}) == 0.0
     print("extra forecasters: ok")
+
+
+def check_second_forecaster() -> None:
+    """AGENT_MODE through main.main(): which runs get the second forecaster, and that every
+    doubt leaves the run as it was. Its own work is tested in test_agent_forecaster.py and
+    test_agent_in_the_bot.py."""
+    import agent_forecaster
+    import setups
+    import submission_log
+
+    futureeval = main.FALL_2026_FUTUREEVAL_ID
+    questions = {
+        "minibench": [open_question(1, 5)],
+        futureeval: [open_question(2, 9)],
+        main.FALL_2026_METACULUS_CUP_ID: [open_question(3, 9)],
+        "bot-testing-area": [open_question(4, 9)],
+        # the last one's status is out of date: it is still open
+        ("closed", futureeval): [open_question(5, -30, "mc"), open_question(6, -50), open_question(9, 1)],
+        ("closed", "minibench"): [open_question(7, -40), open_question(8, -20)],
+    }
+    folder = Path(tempfile.mkdtemp())
+
+    def log(name: str, tries: int = 0, blended: str = "") -> str:
+        """A private log with one ordinary submission, this many tries at question 7 that came
+        to nothing, and a question for each letter of `blended`: y with its forecast, n without."""
+        path = str(folder / name)
+        with env(SUBMISSION_LOG=path, SUBMISSION_LOG_KEY="a secret"):
+            submission_log._append({"version": 1, "question_id": 1})
+            for _ in range(tries):
+                submission_log._append({"version": 1, "agent_for": 7, "agent": {"status": "cancelled"}})
+            for n, had in enumerate(blended):
+                agent = {"status": "time limit", "payload": {"probability_yes": 0.5} if had == "y" else None}
+                submission_log._append({"version": 1, "question_id": n, "post_id": n, "agent": agent, "panel": {}})
+        return path
+
+    def run(mode: str = "tournament", asked: bool = False, **values: str):
+        """(each pass's forecaster, the run page, the warnings about it). With `asked`, each
+        pass set it to work on a question."""
+        passes: list = []
+        real_make_bot = main.make_bot
+        printed = io.StringIO()
+        values = {"PAY_WITH": "own-key", "ANTHROPIC_API_KEY": "sk-own", "SUBMISSION_LOG_KEY": "a secret", **values}
+
+        def make_bot(*args, **kwargs):
+            passes.append(kwargs.get("agent"))
+            published.append(args[2])
+            if asked:
+                passes[-1].runs.append(agent_forecaster.Run("https://example.com/1", status="time limit"))
+            return real_make_bot(*args, **kwargs)
+
+        main.make_bot = make_bot
+        published.clear()
+        try:
+            with contextlib.redirect_stdout(printed):
+                taken[:], summary, exited, _ = run_main(mode, 100.0, questions, OPENROUTER_API_KEY="sk-fake", **values)
+        finally:
+            main.make_bot = real_make_bot
+        assert exited is None, exited
+        warnings = [x for x in printed.getvalue().splitlines() if x.startswith("::warning title=Second forecaster")]
+        return passes, summary, warnings
+
+    published: list[bool] = []  # whether each pass of the last run posts
+    taken: list[tuple] = []  # what each pass of the last run forecast
+    nothing = {  # off, and the page doesn't mention it
+        "by default": {},
+        "AGENT_MODE=off": dict(AGENT_MODE="off", SUBMISSION_LOG=log("off")),
+        "test inputs outside the Test Bot": dict(TRIAL_AGENT="blend", TRIAL_CLOSED="true"),
+    }
+    warned = {  # off with a warning, and the run goes on
+        "a typo": (dict(AGENT_MODE="blnd"), "AGENT_MODE must be one of off, blend"),
+        "no setup counts it": (dict(AGENT_MODE="blend:both"), "the newest setup in setups.py doesn't have agent=True"),
+        "Metaculus's credits": (dict(AGENT_MODE="blend", PAY_WITH="credits"), "only on your own Anthropic key"),
+    }
+    real_setups = setups.SETUPS
+    try:
+        # These hold whatever the newest setup says, also once one counts the blend
+        setups.SETUPS = (*real_setups, setups.Setup("s98", None, "x"))
+        for case, values in nothing.items():
+            passes, summary, warnings = run(**values)
+            handlers = logging.getLogger().handlers
+            assert handlers and all(isinstance(h.formatter, main.SafeLines) for h in handlers), handlers
+            assert passes == [None, None] and published == [True, True] and warnings == [], (case, passes, warnings)
+            assert "second forecaster" not in summary, (case, summary)
+            assert [c[2] for c in taken] == [["2"], ["1"]], (case, taken)
+        for case, (values, why) in warned.items():
+            passes, summary, warnings = run(SUBMISSION_LOG=log("warned"), **values)
+            assert passes == [None, None] and len(warnings) == 1, (case, passes, warnings)
+            assert why in warnings[0] and why in summary, (case, warnings, summary)
+        setups.SETUPS = (*real_setups, setups.Setup("s99", None, "x", agent=True))
+        # both passes get it, with one list of its runs and the tries the log remembers
+        passes, summary, warnings = run(AGENT_MODE="blend:both", SUBMISSION_LOG=log("counts", 2))
+        assert len(passes) == 2 and None not in passes and warnings == [], (passes, warnings)
+        assert passes[0].runs is passes[1].runs and passes[0].tools == agent_forecaster.tools(True)
+        assert passes[1].tried == {7: 2}, passes[1].tried
+        # without the log, or with one that can't be read, every question counts as new
+        garbled = folder / "garbled"
+        garbled.write_bytes(b"not a record\n")
+        for values in ({}, {"SUBMISSION_LOG": str(garbled)}, {"SUBMISSION_LOG": str(folder)}):
+            passes, _, warnings = run(AGENT_MODE="blend", **values)
+            assert [a.tried for a in passes] == [{}, {}] and warnings == [], (values, passes, warnings)
+        assert passes[0].tools == agent_forecaster.tools(False)
+        # never in the Cup, and the Test Bot takes only its own input
+        for mode in ("metaculus_cup", "test_questions"):
+            for wanted in ("blend", "off"):
+                passes, _, warnings = run(mode, AGENT_MODE=wanted)
+                assert passes == [None] and warnings == [], (mode, wanted, passes, warnings)
+        # off while the setup counts it: the panel alone, and the page says so
+        for wanted in ("", "off"):
+            passes, summary, warnings = run(AGENT_MODE=wanted)
+            assert passes == [None, None] and published == [True, True] and len(warnings) == 1, (wanted, passes, warnings)
+            why = "AGENT_MODE is empty or off, but the newest setup in setups.py has agent=True"
+            assert why in warnings[0] and why in summary, (wanted, warnings, summary)
+
+        # three in a row without it: one issue, from a run that set it to work
+        def told_rob() -> int:
+            return sum(x.startswith("The second forecaster returned no forecasts (") for x in LAST["alerts"])
+
+        for blended, asked, told in (("ynnn", True, True), ("ynnn", False, False), ("nnny", True, False), ("ynn", True, False)):
+            path = log(f"{blended}-{asked}", 5, blended)
+            _, summary, _ = run(asked=asked, AGENT_MODE="blend", SUBMISSION_LOG=path)
+            assert told_rob() == told, (blended, asked, LAST["alerts"])
+            line = "- The last 3 questions were posted without the second forecaster. Opened an issue to tell Rob."
+            assert (line in summary) == told, (blended, asked, summary)
+    finally:
+        setups.SETUPS = real_setups
+
+    # the Test Bot's input, for that run only, whatever the setup says
+    passes, summary, warnings = run("test_questions", asked=True, TRIAL_AGENT="blend:both", AGENT_MODE="off")
+    assert [a.tools for a in passes] == [agent_forecaster.tools(True)] and warnings == [], (passes, warnings)
+    assert published == [True] and taken[0][2] == ["4"], (published, taken)
+    assert "- On trial (Test Bot inputs): agent `blend:both`." in summary, summary
+    assert "### The second forecaster" in summary and "dry run" not in summary, summary
+    passes, summary, _ = run("test_questions", TRIAL_AGENT="off", TRIAL_CLOSED="false")
+    assert passes == [None] and "On trial" not in summary and taken[0][2] == ["4"], (passes, summary)
+    # on closed questions, each type in turn and the latest closed first, it posts nothing
+    passes, summary, _ = run("test_questions", asked=True, TRIAL_AGENT="blend", TRIAL_CLOSED="true", TEST_QUESTIONS="3")
+    assert passes[0] is not None and published == [False] and taken[0][2] == ["8", "5", "7"], (published, taken)
+    line = "- Closed questions of FutureEval and MiniBench: 3 of the 4 that haven't resolved, each type in turn, latest closed first. Nothing is posted."
+    assert line in summary and "This was a dry run, so nothing was posted." in summary, summary
+    # a table that can't be made doesn't stop the rest of the run page
+    real_page = agent_forecaster.page
+    agent_forecaster.page = lambda *a: 1 / 0
+    try:
+        _, summary, _ = run("test_questions", asked=True, TRIAL_AGENT="blend")
+    finally:
+        agent_forecaster.page = real_page
+    assert "- The second forecaster's table couldn't be made (ZeroDivisionError)." in summary, summary
+    assert summary.index("couldn't be made") < summary.index("### This run"), summary
+    print("second forecaster: ok")
 
 
 def check_scorecard() -> None:
@@ -4648,6 +4806,7 @@ if __name__ == "__main__":
     check_model_watch()
     check_model_tags()
     check_extra_forecasters()
+    check_second_forecaster()
     check_scorecard()
     check_aggregation()
     check_guards()

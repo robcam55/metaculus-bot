@@ -46,6 +46,22 @@ class ScoreTests(unittest.TestCase):
         lines = scoring.report(questions, records)
         self.assertIn("| Fall 2026 | binary | 2 | 2 | +4.00 ± 1.41 |", lines)
 
+        # Questions the second forecaster was averaged into don't count for the split, and the
+        # page says how many. One it worked on without a forecast went out as the panel's, and
+        # one outside the trial isn't counted
+        for qid, score, own, trial in ((6, -40, .6, "split"), (7, 5, None, "split"), (8, 0, .6, "targeted")):
+            q, r = pair(qid)
+            q["scores"]["spot_peer_score"] = score
+            r.update(experiment=trial, strategy="targeted", panel={"probability_yes": .2},
+                     agent={"payload": own and {"probability_yes": own}})
+            questions.append(q)
+            records.append(r)
+        self.assertNotIn("Left out", "\n".join(lines))
+        lines = scoring.report(questions, records)
+        self.assertIn("| Fall 2026 | binary | 3 | 2 | +3.67 ± 1.20 |", lines)
+        self.assertIn("Left out: 1 with the second forecaster averaged in", "\n".join(lines))
+        self.assertIn("| Fall 2026 | split / targeted | all | 4 | -5.75 ± 11.43 | 0 |", lines)
+
     def test_paired_points_and_coverage(self):
         binary, br = pair()
         mc, mr = pair(2, "multiple_choice", "a")
@@ -169,6 +185,46 @@ class ScoreTests(unittest.TestCase):
         self.assertIn("| Fall 2026 | control | multiple_choice | A | 1 | -69.31 |", lines)
         self.assertIn("Excluded model comparisons — invalid alternative (1).", lines)
         self.assertNotIn("| B |", "\n".join(lines))
+
+    def test_second_forecaster_is_paired_with_the_panel(self):
+        def ran(r, posted, panel, own):
+            """The record of a question it worked on: what was posted, and the two parts of it."""
+            return {**r, "payload": {"probability_yes": posted}, "panel": {"probability_yes": panel},
+                    "agent": {"requests": 3, "payload": None if own is None else {"probability_yes": own}}}
+
+        # Resolved no. The panel gave that .8, the second forecaster .4, so .6 was posted
+        (q1, r1), (q2, r2) = pair(1), pair(2)
+        before = scoring.report([q1, q2], [r1, r2])
+        self.assertNotIn("Second forecaster", "\n".join(before))
+        q1["forecast"]["probability_yes"] = .4
+        both = [ran(r1, .4, .2, .6), ran(r2, .2, .2, None)]  # it gave the second no forecast
+        lines = scoring.report([q1, q2], both)
+        alone, even = 100 * math.log(.5), 100 * math.log(.75)
+        row = f"| 2 | 1 | {alone / 2:+.2f} ± {-alone / 2:.2f} | {even / 2:+.2f} ± {-even / 2:.2f} |"
+        for key in ("Both | all", "Fall 2026 | all", "Fall 2026 | binary"):
+            self.assertIn(f"| {key} {row}", lines)
+        # The comparison of models stays about the panel
+        self.assertIn("| Fall 2026 | control | all | A | 2 | +69.31 ± 0.00 |", lines)
+        # A try that came to nothing is no submission
+        failed = {"version": 1, "agent_for": 1, "post_id": r1["post_id"], "agent": {"status": "cancelled", "cost": .7}}
+        self.assertEqual(scoring.report([q1, q2], [failed, *both, failed]), lines)
+        # A bad one is left out, and says so
+        for own in (1.0, "x"):
+            lines = scoring.report([q1], [ran(r1, .4, .2, own)])
+            self.assertIn("Excluded model comparisons — invalid second forecast (1).", lines)
+            self.assertIn("| Fall 2026 | control | all | A | 1 | +69.31 |", lines)
+        # Without a panel forecast that can be read there is nothing to pair it with
+        for panel in ({"probability_yes": 1.0}, {"x": 1}):
+            lines = "\n".join(scoring.report([q1], [{**both[0], "panel": panel}]))
+            self.assertIn("invalid panel forecast (1)", lines)
+            self.assertNotIn("Second forecaster", lines)
+            self.assertNotIn("| all | A |", lines)
+
+        # Numbers are scored at half the rate, on the realized bin
+        q, r = pair(3, "discrete", "0")
+        own = {"requests": 3, "payload": {"continuous_cdf": [0, .35, .85, 1]}}
+        lines = scoring.report([q], [{**r, "panel": r["payload"], "agent": own}])
+        self.assertIn(f"| Fall 2026 | discrete | 1 | 0 | {50 * math.log(.5):+.2f} | {50 * math.log(.75):+.2f} |", lines)
 
 
 if __name__ == "__main__":

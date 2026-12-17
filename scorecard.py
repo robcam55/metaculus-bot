@@ -57,6 +57,9 @@ _PERCENTILE = re.compile(r"([\d.]+)% chance of value below (-?\d+(?:\.\d*)?(?:[e
 _BEYOND = {"above_upper_bound": math.inf, "below_lower_bound": -math.inf}
 # Each member has a model line. The first also identifies this checkout from s6 on.
 _MODEL = re.compile(r"^Model: (\S+)[ \t]*(?:\r?\nSetup: (s\d+))?\s*$", re.MULTILINE)
+# The second forecaster's label (agent_forecaster.py). A blended question's comment lists its
+# forecast after the panel's, and these tables are about the panel
+_SECOND = re.compile(r"^Model: \S+-agent[ \t\r]*$", re.MULTILINE)
 _BINARY_PROBABILITY = re.compile(r"([\d.]+)%")
 _OPTION = re.compile(r"^- (.+): ([\d.]+)%\s*$", re.MULTILINE)
 # Kinds of question, by title; the first that matches wins. Status applies to yes/no
@@ -154,13 +157,13 @@ def binary_calibration(questions: list[dict]) -> list[str]:
 
 def binary_by_setup(questions: list[dict]) -> list[str]:
     """The binary calibration summary line, once per setup, then for everything under the
-    2026-10-30 rules (JUDGING.md rule B)."""
+    2026-10-30 rules (JUDGING.md rule B), without blended forecasts (rule J)."""
     lines = []
     for name in [s.name for s in dated.SETUPS]:
         group = [q for q in questions if setup(q) == name]
         lines.append(f"- {name}: {binary_calibration(group)[0]}")
     since = set(dated.from_(dated.RULES_FROM))
-    group = [q for q in questions if setup(q) in since]
+    group = [q for q in questions if setup(q) in since and not _blended(q)]
     lines.append(f"- {dated.RULES_FROM} on: {binary_calibration(group)[0]}")
     return lines
 
@@ -183,10 +186,19 @@ def _scored_trace(q: dict) -> dict | None:
     return chosen[0] if chosen else None
 
 
-def _forecasters(q: dict) -> list[str]:
-    """The forecasters of the run that was scored."""
+def _everyone(q: dict) -> list[str]:
     trace = _scored_trace(q)
     return [f.get("prediction") or "" for f in trace["forecasters"]] if trace else []
+
+
+def _forecasters(q: dict) -> list[str]:
+    """The panel's forecasters in the run that was scored, without the second forecaster."""
+    return [text for text in _everyone(q) if not _SECOND.search(text)]
+
+
+def _blended(q: dict) -> bool:
+    """Whether what was posted is the average with the second forecaster's, not the panel's own."""
+    return any(_SECOND.search(text) for text in _everyone(q))
 
 
 def _time(value: Any) -> datetime | None:
@@ -381,12 +393,13 @@ def kind(q: dict) -> str:
 
 
 def setups(questions: list[dict]) -> list[str]:
-    """Rows per setup, then for the setups that JUDGING.md rule A compares with s1."""
+    """Rows per setup, then for the questions that JUDGING.md rule A compares with s1."""
     groups: dict[tuple[str, str], list[float]] = defaultdict(list)
     compared = set(dated.from_(dated.COMPARED_FROM))
     for q in _scored(questions):
         score = q["scores"]["spot_peer_score"]
-        names = [setup(q)] + ([f"{dated.COMPARED_FROM} on"] if setup(q) in compared else [])
+        judged = setup(q) in compared and not _blended(q)
+        names = [setup(q)] + ([f"{dated.COMPARED_FROM} on"] if judged else [])
         for name in names:
             groups[(name, "all types")].append(score)
             groups[(name, q.get("question_type") or "?")].append(score)
@@ -414,13 +427,14 @@ def _tournament(q: dict) -> str | None:
 def rule_a(questions: list[dict]) -> list[str]:
     """JUDGING.md rule A: s4 and later against the frozen s1 baseline, weighted to the
     tournaments the s4+ questions came from. FutureEval's s1 questions scored about 9
-    points above MiniBench's, so an unweighted comparison would move with the mix."""
+    points above MiniBench's, so an unweighted comparison would move with the mix. Blended
+    forecasts are left out: half of one is the second forecaster's (rule J)."""
     start = f"{dated.COMPARED_FROM} on"
     compared = set(dated.from_(dated.COMPARED_FROM))
     groups: dict[str, list[float]] = defaultdict(list)
     for q in _scored(questions):
         tournament = _tournament(q)
-        if tournament and setup(q) in compared:
+        if tournament and setup(q) in compared and not _blended(q):
             groups[tournament].append(q["scores"]["spot_peer_score"])
     scores = [score for group in groups.values() for score in group]
     frozen = ", ".join(f"{t} {m:+.1f} ± {se:.1f} over {n}" for t, (m, se, n) in RULE_A_BASELINE.items())
@@ -534,9 +548,10 @@ def _aggregate_points(q: dict) -> float | None:
 
 def members(questions: list[dict]) -> list[str]:
     """Yes/no and multiple choice. The posted aggregate against the average of its own
-    members (only where the posted forecast came from the scored run), apart for questions
-    with one model's forecasts and with several; the posted aggregate against what the most
-    common model's forecasts alone would have given (JUDGING.md rule D); and each model
+    members (only where the posted forecast came from the scored run and is the panel's own,
+    not averaged with the second forecaster's), apart for questions with one model's
+    forecasts and with several; the posted aggregate against what the most common model's
+    forecasts alone would have given (JUDGING.md rule D); and each model
     against the most common one on shared questions. Rows that cover several setups come
     again for s4 on, because s3's forecasts were made while research was failing."""
     found: list[tuple[int, dict, list[tuple[str, float]], float | None]] = []
@@ -546,7 +561,8 @@ def members(questions: list[dict]) -> list[str]:
         scored = [(model, p) for model, p in scored if p is not None]
         if not scored:
             continue
-        found.append((i, q, scored, _aggregate_points(q) if _same_run(q) else None))
+        panels_own = _same_run(q) and not _blended(q)
+        found.append((i, q, scored, _aggregate_points(q) if panels_own else None))
         for model, p in scored:
             by_model[model].setdefault(i, []).append(_points(p))
     if not found:
