@@ -203,6 +203,8 @@ def check_routing() -> None:
         assert main.ANTHROPIC_FETCH_TOOL["type"] == "web_fetch_20260309"
         assert main.ANTHROPIC_FETCH_TOOL["use_cache"] is False
         assert main.ANTHROPIC_FETCH_TOOL["max_content_tokens"] == 25000
+        # no automated visits to Metaculus's own pages
+        assert main.ANTHROPIC_FETCH_TOOL["blocked_domains"] == ["metaculus.com"]
         assert main.ANTHROPIC_SEARCH_TOOL["allowed_callers"] == ["direct"]
         assert main.ANTHROPIC_FETCH_TOOL["allowed_callers"] == ["direct"]
         assert main.ANTHROPIC_SEARCH_TOOL["max_uses"] == 5
@@ -2952,7 +2954,8 @@ def check_own_key_research() -> None:
                 {"type": "web_search_20260209", "name": "web_search", "max_uses": 5,
                  "allowed_callers": ["direct"]},
                 {"type": "web_fetch_20260309", "name": "web_fetch", "max_uses": 2,
-                 "max_content_tokens": 25000, "use_cache": False, "citations": {"enabled": True},
+                 "max_content_tokens": 25000, "use_cache": False,
+                 "blocked_domains": ["metaculus.com"], "citations": {"enabled": True},
                  "allowed_callers": ["direct"]},
             ], body["tools"]  # fmt: skip
             # litellm 1.80.10 names the fetch beta in place of any other; the Test Bot
@@ -2971,7 +2974,8 @@ def check_own_key_research() -> None:
             expected = 3000 * 2e-6 + 40000 * 2e-7 + 20000 * 2.5e-6 + 2000 * 1e-5 + 4 * 0.01
             assert abs(call.cost - expected) < 1e-9, (call.cost, expected)
 
-            # the way back: filtered:4 is the request as it ran before 2026-11-04
+            # the way back: filtered:4 is the request as it ran before 2026-11-04, with
+            # metaculus.com blocked
             with env(ANTHROPIC_API_KEY="sk-ant-fake", RESEARCH_TOOLS="filtered:4"):
                 old_tools = main.build_llms("anthropic")["researcher"]
                 old_tools.allowed_tries = 1
@@ -2981,7 +2985,8 @@ def check_own_key_research() -> None:
             assert body["tools"] == [
                 {"type": "web_search_20260209", "name": "web_search", "max_uses": 4},
                 {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 2,
-                 "max_content_tokens": 8000, "citations": {"enabled": True}},
+                 "max_content_tokens": 8000, "blocked_domains": ["metaculus.com"],
+                 "citations": {"enabled": True}},
             ], body["tools"]  # fmt: skip
             assert "system" not in body, body
 
@@ -3071,7 +3076,8 @@ def check_research_tools() -> None:
     search = {"type": "web_search_20260209", "name": "web_search", "max_uses": 4}
     fetch = {
         "type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 2,
-        "max_content_tokens": 8000, "citations": {"enabled": True},
+        "max_content_tokens": 8000, "blocked_domains": ["metaculus.com"],
+        "citations": {"enabled": True},
     }  # fmt: skip
     with env():
         assert main.research_tools() == ("direct", 5)
@@ -3082,6 +3088,7 @@ def check_research_tools() -> None:
         assert tools[0]["max_uses"] == 5 and all("allowed_callers" not in t for t in tools), tools
         # the old fetch version has no use_cache (Anthropic rejects a setting it doesn't know)
         assert "use_cache" not in tools[1] and tools[1]["max_content_tokens"] == 25000, tools
+        assert tools[1]["blocked_domains"] == ["metaculus.com"], tools
     with env(RESEARCH_TOOLS="filtered:4"):
         assert main.anthropic_research_tools() == [search, fetch]
     with env(RESEARCH_TOOLS="direct:4"):
@@ -3347,7 +3354,8 @@ def check_tool_rules() -> None:
         assert system["role"] == "system", system
         assert system["content"] == (
             "You have 5 web searches and 2 page fetches for this question, and no more. A fetch"
-            " that fails still counts. Make one call at a time and read each result before the next.\n\n"
+            " that fails still counts, and metaculus.com can't be fetched. Make one call at a time"
+            " and read each result before the next.\n\n"
             "Spend them in this order:\n"
             "1. If the resolution criteria or fine print name a source or link to one, open it"
             " first: fetch its link, or spend one search finding it.\n"
