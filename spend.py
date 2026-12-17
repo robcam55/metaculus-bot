@@ -60,8 +60,13 @@ BASES = {
 
 # Anthropic's fee for a web search on its own API: $10 per 1,000
 ANTHROPIC_SEARCH_FEE = 0.01
+# Opus 5.5's prices, in dollars a token for input, cache writes, cache reads and output (read
+# 2026-12-17), for when litellm's list can't be read: the second forecaster stops on its cost,
+# so that can't be $0
+OPUS_PRICES = (4e-6, 5e-6, 0.2e-6, 20e-6)
 
 PARSING = "Parsing and summary"
+AGENT = "Second forecaster"
 OTHER = "Other"
 
 # Set by the Test Bot alone: logs each research reply's block types, tool inputs and the
@@ -76,7 +81,7 @@ TALLY = re.compile(r"Lookups:\**\s*(\d+)\s+worked,\s*(\d+)\s+failed", re.I)
 @dataclass
 class Call:
     question: str | None  # the question's key (its URL), None outside any question
-    part: str  # "research: <source>", "forecast 2", "parsing", "summary" or "other"
+    part: str  # "research: <source>", "forecast 2", "agent", "parsing", "summary" or "other"
     model: str
     cost: float | None  # dollars; None when no figure was found
     basis: str | None  # a key of BASES; None with no figure
@@ -439,6 +444,46 @@ def record_response(model: str, response: Any, seconds: float = 0.0) -> None:
         logger.warning(f"Spend: could not record a call ({type(e).__name__})")
 
 
+def record_agent(model: str, usage: Any, *, seconds: float = 0.0, stop: str = "", **tally: Any) -> float:
+    """Records one request of the second forecaster (agent_forecaster.py) and returns its cost.
+    It calls Anthropic's own library, so `install` doesn't see it, and it passes Anthropic's
+    usage as it came: input_tokens there leaves out the cached tokens, unlike litellm's
+    prompt_tokens. `tally` is its tool counts, as Call fields."""
+    reads, writes = _cache_tokens(usage)
+    plain = int(_number(_field(usage, "input_tokens")) or 0)
+    output = int(_number(_field(usage, "output_tokens")) or 0)
+    searches = int(_number(_field(_field(usage, "server_tool_use"), "web_search_requests")) or 0)
+    prompt = plain + reads + writes
+    try:
+        tokens = _anthropic_tokens(model, prompt, output, reads, writes)
+    except Exception:  # no price for it
+        tokens = 0.0
+    if not tokens > 0:
+        tokens = sum(n * price for n, price in zip((plain, writes, reads, output), OPUS_PRICES))
+    cost = tokens + searches * ANTHROPIC_SEARCH_FEE
+    ledger = _ledger.get()
+    if ledger is not None:
+        call = Call(
+            question=_question.get(),
+            part=_part.get() or "agent",
+            model=model,
+            cost=cost,
+            basis="litellm",
+            generation=None,
+            prompt_tokens=prompt,
+            completion_tokens=output,
+            searches=searches,
+            cache_reads=reads,
+            cache_writes=writes,
+            stop=stop,
+            seconds=seconds,
+            **tally,
+        )
+        ledger.calls.append(call)
+        _log(call)
+    return cost
+
+
 def record_raised(model: str, error: BaseException) -> None:
     ledger = _ledger.get()
     if ledger is not None:
@@ -450,12 +495,13 @@ def record_raised(model: str, error: BaseException) -> None:
         )
 
 
-def log_trace(text: str) -> None:
-    """One raw research reply's shape, for the Test Bot's log: its block types, the tools'
-    inputs, and the first 400 characters code execution printed, which is how its error
+def log_trace(text: str, title: str = "Research trace", longest: int = 400) -> None:
+    """One raw reply's shape, for the Test Bot's log: its block types, the tools' inputs, and
+    the first 400 characters code execution printed (or `longest`), which is how its error
     text shows. The repo and its logs are public, so never encrypted content or a fetched
-    document. Code output is the one exception: with `filtered` tools the script prints from
-    what it found, so that output can hold page text."""
+    document. Code output is the one exception: with `filtered` tools, and in the second
+    forecaster's sandbox, the script prints from what it found, so that output can hold page
+    text."""
     reply = json.loads(text)
     blocks = []
     for block in reply.get("content") or []:
@@ -464,7 +510,7 @@ def log_trace(text: str) -> None:
             if name in block:
                 entry[name] = block[name]
         if "input" in block:
-            entry["input"] = str(block["input"])[:400]
+            entry["input"] = str(block["input"])[:longest]
         content = block.get("content")
         if isinstance(content, list):
             entry["results"] = len(content)
@@ -475,7 +521,7 @@ def log_trace(text: str) -> None:
                     entry[name] = content[name]
             for name in ("stdout", "stderr"):
                 if name in content:
-                    entry[name] = str(content[name])[:400]
+                    entry[name] = str(content[name])[:longest]
         blocks.append(entry)
     summary = {
         "stop_reason": reply.get("stop_reason"),
@@ -483,7 +529,7 @@ def log_trace(text: str) -> None:
         "usage": reply.get("usage"),
         "blocks": blocks,
     }
-    logger.info("Research trace: " + json.dumps(summary))
+    logger.info(f"{title}: " + json.dumps(summary))
 
 
 def metered(acompletion: Callable[..., Any]) -> Callable[..., Any]:
@@ -611,6 +657,8 @@ def column(part: str) -> str:
         return "Research: " + part.removeprefix("research: ")
     if part.startswith("forecast "):
         return "Forecast " + part.removeprefix("forecast ")
+    if part == "agent":
+        return AGENT
     if part in ("parsing", "summary"):
         return PARSING
     return OTHER
@@ -622,7 +670,7 @@ def _order(name: str) -> tuple[int, int, str]:
     if name.startswith("Forecast "):
         number = name.removeprefix("Forecast ")
         return (1, int(number) if number.isdigit() else 0, number)
-    return (2 if name == PARSING else 3, 0, name)
+    return ({AGENT: 2, PARSING: 3}.get(name, 4), 0, name)
 
 
 def _row(cells: list[str]) -> str:

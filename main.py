@@ -32,6 +32,9 @@ import forecast_validation as fv
 import research_strategy as rs
 import submission_log
 
+# A second forecaster that does its own research. Off unless AGENT_MODE asks for it.
+import agent_forecaster
+
 # Whether research on Rob's key reaches its reports, across runs.
 import research_watch
 
@@ -509,6 +512,11 @@ def question_key(question: MetaculusQuestion) -> str:
     return question.page_url or question.question_text
 
 
+def question_id(question: MetaculusQuestion) -> int | str:
+    """One question's own key: the parts of a group question share an address."""
+    return question.id_of_question or question_key(question)
+
+
 async def parse(*args, **kwargs):
     """forecasting-tools' structure_output, unchanged, with its model calls counted as
     parsing in the run page's spend breakdown."""
@@ -820,6 +828,7 @@ TRIAL_MODELS = {
     "parser": "TRIAL_PARSER_MODEL",
     "extra": "TRIAL_EXTRA_FORECASTERS",
     "tools": "TRIAL_RESEARCH_TOOLS",
+    "agent": "TRIAL_AGENT",
 }
 
 
@@ -845,6 +854,9 @@ _EXTRA_ITEM = re.compile(
 )
 # The extra forecaster for the forecast being made, set per forecast in _make_prediction
 _EXTRA_FORECASTER: ContextVar[GeneralLlm | None] = ContextVar("extra_forecaster", default=None)
+# In blend mode, how long before a question closes the bot stops waiting for the second
+# forecaster and posts the panel's forecast alone
+BLEND_MARGIN = timedelta(minutes=10)
 # The question being forecast, for the success bar (_handle_errors_in__run_individual_question)
 _QUESTION: ContextVar[str | None] = ContextVar("question", default=None)
 
@@ -1131,6 +1143,7 @@ class RcForecastBot(ForecastBot):
         *args,
         research_health: ResearchHealth | None = None,
         extra_forecasters: list[GeneralLlm] | None = None,
+        agent: agent_forecaster.Agent | None = None,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -1153,6 +1166,9 @@ class RcForecastBot(ForecastBot):
         self.research_memory = os.getenv("RESEARCH_WATCH_FILE", "")
         # Per question: forecasts started, to number them in the spend breakdown
         self._forecasts_started: Counter[str] = Counter()
+        # The second forecaster, None when it's off, and its work under way, by question_id
+        self.agent = agent
+        self._agent_runs: dict[int | str, agent_forecaster.Run] = {}
 
     ##################################### MODELS #####################################
 
@@ -1170,6 +1186,7 @@ class RcForecastBot(ForecastBot):
             targeted = assigned_strategy(question) == "targeted"
             prompt = self._research_prompt(question)
             news, web = None, False
+            headlines = None  # AskNews's text, the one thing the second forecaster is given
             sources = research_sources(self._llms)
             parts: list[str] = []
             refused: BaseException | None = None  # a source Anthropic wouldn't pay for
@@ -1193,8 +1210,10 @@ class RcForecastBot(ForecastBot):
                             web = web or bool(text)
                         else:
                             text = await self._run_one_research_source(source, prompt, question)
-                            if targeted and source == ASKNEWS_RESEARCHER:
-                                news = rs.independent_news(text)
+                            if source == ASKNEWS_RESEARCHER:
+                                headlines = text
+                                if targeted:
+                                    news = rs.independent_news(text)
                 except Exception as e:  # one failed source must not sink the question
                     logger.warning(
                         f"Research source {name} failed for {question.page_url}:"
@@ -1237,6 +1256,7 @@ class RcForecastBot(ForecastBot):
                 if web and news and primaries >= 2:
                     self._independent_news[question_key(question), research] = flatten_headings(news)
             logger.info(f"Found Research for URL {question.page_url}:\n{research}")
+            self._start_agent(question, headlines)
             return research
 
     def _without_research(self, question: MetaculusQuestion) -> str:
@@ -1304,14 +1324,92 @@ class RcForecastBot(ForecastBot):
         ):
             trace = submission_log.Trace(question, research_strategy(), assigned_strategy(question))
         handle = submission_log.current.set(trace)
+        forecast = False
         try:
             with spend.tagged(question=question_key(question)):
-                return await super()._run_individual_question(question)
+                report = await super()._run_individual_question(question)
+            forecast = True
+            return report
         finally:
             _QUESTION.reset(token)
             submission_log.current.reset(handle)
             if trace is not None:
-                await trace.save(self._aggregate_predictions)
+                await trace.save(self._pool)
+                forecast = forecast or trace.confirmed is not None
+            await self._settle_agent(question, trace, forecast)
+
+    ##################################### THE SECOND FORECASTER #####################################
+
+    def _start_agent(self, question: MetaculusQuestion, headlines: str | None) -> None:
+        """Sets the second forecaster to work on a question once the bot's own research is in,
+        so one that waits for the next run or is refused costs nothing here. Once a question,
+        however many research reports it gets. Never raises."""
+        try:
+            if self.agent is None or question_id(question) in self._agent_runs:
+                return
+            told = agent_forecaster.brief(question, timeline(question), headlines)
+            run = self.agent.start(question, told)
+            if run is not None:
+                self._agent_runs[question_id(question)] = run
+        except Exception as e:
+            logger.warning(f"Second forecaster not started for {question.page_url} ({type(e).__name__})")
+
+    async def _blend(
+        self, panel: PredictionTypes, run: agent_forecaster.Run, question: MetaculusQuestion
+    ) -> PredictionTypes:
+        """Blend mode: the even average of the panel's forecast and the second forecaster's, or
+        the panel's alone when the other has none by BLEND_MARGIN before the close. Never
+        raises."""
+        forecast = panel
+        try:
+            patience = None
+            if question.close_time is not None:
+                left = question.close_time - datetime.now(timezone.utc) - BLEND_MARGIN
+                patience = max(0.0, left.total_seconds())
+            await run.over(patience)
+            if run.answered:
+                forecast = agent_forecaster.even_blend(panel, run.value, question)
+                run.blended = True
+        except Exception as e:
+            logger.warning(f"Second forecaster left out for {question.page_url} ({type(e).__name__})")
+        if trace := submission_log.current.get():
+            trace.agent, trace.panel = (run.record("blend"), run.value), panel
+        return forecast
+
+    async def _settle_agent(
+        self, question: MetaculusQuestion, trace: submission_log.Trace | None, forecast: bool
+    ) -> None:
+        """Ends the second forecaster's work on a question. In silent mode the question is
+        posted by now: this waits for the other forecast, and the private log gets it on a line
+        of its own. A question that failed stops it. Never raises, so it can't turn a posted
+        question into a failed one."""
+        run = self._agent_runs.pop(question_id(question), None)
+        if run is None or self.agent is None:
+            return
+        try:
+            await run.over(None if forecast else 0)
+            if self.agent.mode == "silent" and trace is not None and run.requests:
+                trace.save_agent(run.record("silent"), run.value)
+        except Exception as e:
+            logger.warning(f"Second forecaster not recorded for {question.page_url} ({type(e).__name__})")
+
+    def _create_unified_explanation(
+        self, question, research_prediction_collections, aggregated_prediction, final_cost, time_spent_in_minutes
+    ) -> str:
+        """The package's comment. A blended forecast's lists the second forecaster after the
+        panel's, with its report, since half of what's posted is its own."""
+        run = self._agent_runs.get(question_id(question))
+        if run is not None and run.blended and research_prediction_collections:
+            first, *others = research_prediction_collections
+            own = ReasonedPrediction(
+                prediction_value=run.value, reasoning=with_model(agent_forecaster.LABEL, run.text)
+            )
+            first = first.model_copy(update={"predictions": [*first.predictions, own]})
+            research_prediction_collections = [first, *others]
+            final_cost += run.cost
+        return super()._create_unified_explanation(
+            question, research_prediction_collections, aggregated_prediction, final_cost, time_spent_in_minutes
+        )
 
     async def _handle_errors_in__run_individual_question(
         self, all_predictions, research_errors, all_errors, exception_group
@@ -1531,6 +1629,18 @@ class RcForecastBot(ForecastBot):
     ##################################### AGGREGATION #####################################
 
     async def _aggregate_predictions(
+        self, predictions: list[PredictionTypes], question: MetaculusQuestion
+    ) -> PredictionTypes:
+        """What the bot posts: the panel's forecasts pooled (_pool), and in blend mode averaged
+        with the second forecaster's (_blend)."""
+        panel = await self._pool(predictions, question)
+        run = self._agent_runs.get(question_id(question))
+        if run is None or self.agent is None:
+            return panel
+        run.panel = panel  # for the run page
+        return await self._blend(panel, run, question) if self.agent.mode == "blend" else panel
+
+    async def _pool(
         self,
         predictions: list[PredictionTypes],
         question: MetaculusQuestion,
@@ -2123,6 +2233,7 @@ def make_bot(
     skip_previous: bool = True,
     research_health: ResearchHealth | None = None,
     metaculus_client: MetaculusClient | None = None,
+    agent: agent_forecaster.Agent | None = None,
 ) -> RcForecastBot:
     """One research report (two independent sources) per question. A pacing tier (on
     Metaculus's credits, or on Rob's own key once they run out) sets the forecaster and
@@ -2149,8 +2260,29 @@ def make_bot(
         llms=build_llms(route, tier),
         research_health=research_health,
         extra_forecasters=extras,
+        agent=agent,
         metaculus_client=metaculus_client,  # None: the package's own
     )
+
+
+def second_forecaster(run_mode: str, trial: str, route: str | None) -> tuple[agent_forecaster.Choice, int | None]:
+    """What the second forecaster does this run, and how many silent questions the private log
+    holds already (None when it isn't read, or can't be). AGENT_MODE turns it on for the
+    tournaments and the Test Bot's input for one test run; the Metaculus Cup never has it."""
+    testing = run_mode == "test_questions"
+    wanted = trial if testing else os.getenv("AGENT_MODE", "") if run_mode == "tournament" else ""
+    recorded = None
+    if not testing and wanted.strip().lower() not in ("", "off") and os.getenv("SUBMISSION_LOG"):
+        try:
+            records, unreadable = submission_log.load()
+            if records or not unreadable:
+                recorded = agent_forecaster.silent_count(records)
+        except Exception as e:
+            logger.warning(f"The private log can't be read ({type(e).__name__})")
+    choice = agent_forecaster.choose(
+        wanted, testing=testing, route=route, counts=setups.current().agent, recorded=recorded
+    )
+    return choice, recorded
 
 
 def describe_pass(
@@ -2572,6 +2704,12 @@ def main() -> None:
             f" {plan.futureeval.name}, MiniBench {plan.minibench.name}."
         )
 
+    second, silent_before = second_forecaster(run_mode, trials["agent"], route)
+    if second.note:
+        notes.append(f"- {second.note}")
+    if second.warn:
+        print(f"::warning title=Second forecaster::{second.note}")
+
     client = MetaculusClient()
     tournament_id = _tournament_id(os.getenv("AIB_TOURNAMENT_ID"), FALL_2026_FUTUREEVAL_ID)
     minibench_id = _tournament_id(os.getenv("MINIBENCH_ID"), client.CURRENT_MINIBENCH_ID)
@@ -2590,6 +2728,7 @@ def main() -> None:
     own_openrouter_spent = [0.0]  # the extra forecasters' spend on Rob's OpenRouter key
     own_openrouter_raised = [0]  # and their calls that raised (OpenRouter may still bill them)
     went_through: set[str] = set()  # questions (by question_key) forecast this run
+    agent_runs: list[agent_forecaster.Run] = []  # the second forecaster's, across passes
 
     def run_pass(
         label: str,
@@ -2601,8 +2740,14 @@ def main() -> None:
             logger.info(f"{label}: no new questions")
             return []
         poster = CommentWatchClient()  # the package's client, remembering a comment that fails
+        agent = None
+        if second.mode != "off":
+            room = agent_forecaster.SILENT_QUESTIONS - silent_before if silent_before is not None else None
+            agent = agent_forecaster.Agent(
+                second.mode, second.pages_from_code, agent_runs, room if second.mode == "silent" else None
+            )
         bot = make_bot(
-            route, tier, publish, skip_previous, research_health=health, metaculus_client=poster
+            route, tier, publish, skip_previous, research_health=health, metaculus_client=poster, agent=agent
         )
         # Records what every model call in the pass cost, by OpenRouter's own figures:
         # failed questions, retries and questions left waiting for research included
@@ -2725,7 +2870,10 @@ def main() -> None:
         trying = [
             f"{role} `{model}`"
             for role, model in trials.items()
-            if model and (role != "extra" or extras) and (role != "tools" or tools_ran)
+            if model
+            and (role != "extra" or extras)
+            and (role != "tools" or tools_ran)
+            and (role != "agent" or second.mode != "off")
         ]
         if trying:
             notes.append(f"- On trial (Test Bot inputs): {', '.join(trying)}.")
@@ -2757,6 +2905,10 @@ def main() -> None:
     if breakdowns:
         print("\n".join(breakdowns) + "\n")
         budget.write_step_summary(breakdowns)
+    lines = agent_forecaster.page(agent_runs, second.mode, silent_before)
+    if lines:
+        print("\n".join(lines) + "\n")
+        budget.write_step_summary(lines)
     configured = [source_name(s) for s in research_sources(build_llms(route))]
     lines = run_report(passes, configured, health, reports)
     watch_research(watch_calls, health, notes)

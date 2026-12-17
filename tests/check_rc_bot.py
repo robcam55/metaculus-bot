@@ -56,6 +56,8 @@ KEYS = (
     "TRIAL_RESEARCHER_MODEL",
     "TRIAL_PARSER_MODEL",
     "TRIAL_EXTRA_FORECASTERS",
+    "TRIAL_AGENT",
+    "AGENT_MODE",
     "EXTRA_FORECASTERS",
     "OPENROUTER_OWN_API_KEY",
     "METACULUS_TOKEN",
@@ -2104,6 +2106,107 @@ def check_extra_forecasters() -> None:
     assert [(c.model, c.cost) for c in ledger.calls] == [(argon, 0.0012)], ledger.calls
     assert main.spend_on(ledger.calls, {argon}) == 0.0012 and main.spend_on(ledger.calls, {sol}) == 0.0
     print("extra forecasters: ok")
+
+
+def check_second_forecaster() -> None:
+    """AGENT_MODE through main.main(): which runs get the second forecaster, and that every
+    doubt leaves the run as it was. Its own work is tested in test_agent_forecaster.py and
+    test_agent_in_the_bot.py."""
+    import agent_forecaster
+    import setups
+    import submission_log
+
+    questions = {
+        "minibench": [open_question(1, 5)],
+        str(main.FALL_2026_FUTUREEVAL_ID): [open_question(2, 9)],
+        main.FALL_2026_FUTUREEVAL_ID: [open_question(2, 9)],
+        main.FALL_2026_METACULUS_CUP_ID: [open_question(3, 9)],
+        "bot-testing-area": [open_question(4, 9)],
+    }
+    folder = Path(tempfile.mkdtemp())
+
+    def log(name: str, silent: int) -> str:
+        """A private log with one ordinary submission and this many silent runs."""
+        path = str(folder / name)
+        with env(SUBMISSION_LOG=path, SUBMISSION_LOG_KEY="a secret"):
+            submission_log._append({"version": 1, "question_id": 1})
+            for n in range(silent):
+                submission_log._append({"version": 1, "agent_for": n, "agent": {"mode": "silent", "requests": 2}})
+        return path
+
+    def run(mode: str = "tournament", **values: str):
+        """(each pass's forecaster, the run page, the warnings about it)"""
+        passes: list = []
+        real_make_bot = main.make_bot
+        printed = io.StringIO()
+        values = {"PAY_WITH": "own-key", "ANTHROPIC_API_KEY": "sk-own", "SUBMISSION_LOG_KEY": "a secret", **values}
+        main.make_bot = lambda *a, **k: passes.append(k.get("agent")) or real_make_bot(*a, **k)
+        try:
+            with contextlib.redirect_stdout(printed):
+                _, summary, exited, _ = run_main(mode, 100.0, questions, OPENROUTER_API_KEY="sk-fake", **values)
+        finally:
+            main.make_bot = real_make_bot
+        assert exited is None, exited
+        warnings = [x for x in printed.getvalue().splitlines() if x.startswith("::warning title=Second forecaster")]
+        return passes, summary, warnings
+
+    new = str(folder / "none yet")
+    nothing = {  # off, and the page doesn't mention it
+        "by default": {},
+        "AGENT_MODE=off": dict(AGENT_MODE="off", SUBMISSION_LOG=new),
+        "a test input outside the Test Bot": dict(TRIAL_AGENT="blend"),
+    }
+    for case, values in nothing.items():
+        passes, summary, warnings = run(**values)
+        assert passes == [None, None] and warnings == [], (case, passes, warnings)
+        assert "econd forecaster" not in summary, (case, summary)
+    assert run("metaculus_cup", AGENT_MODE="silent", SUBMISSION_LOG=new)[0] == [None]
+    passes, summary, warnings = run("test_questions", AGENT_MODE="silent")
+    assert passes == [None] and "econd forecaster" not in summary, (passes, summary)
+
+    warned = {  # off with a warning, and the run goes on
+        "a typo": (dict(AGENT_MODE="silnt", SUBMISSION_LOG=new), "AGENT_MODE must be one of off, silent, blend"),
+        "no log": (dict(AGENT_MODE="silent"), "the private log can't be read"),
+        "Metaculus's credits": (dict(AGENT_MODE="silent", SUBMISSION_LOG=new, PAY_WITH="credits"), "only on your own Anthropic key"),
+    }
+    garbled = folder / "garbled"
+    garbled.write_bytes(b"not a record\n")
+    warned["an unreadable log"] = (dict(AGENT_MODE="silent", SUBMISSION_LOG=str(garbled)), "the private log can't be read")
+    for case, (values, why) in warned.items():
+        passes, summary, warnings = run(**values)
+        assert passes == [None, None] and len(warnings) == 1, (case, passes, warnings)
+        assert why in warnings[0] and why in summary, (case, warnings, summary)
+
+    # silent: both passes get it, and share the questions it may still take
+    for name, silent, room in (("new", 0, 20), ("nearly", 19, 1)):
+        passes, summary, warnings = run(AGENT_MODE="silent", SUBMISSION_LOG=log(name, silent))
+        assert [(a.mode, a.room) for a in passes] == [("silent", room)] * 2 and warnings == [], (passes, warnings)
+        assert passes[0].runs is passes[1].runs and passes[0].tools == agent_forecaster.tools(False)
+        assert "- Mode: silent, so none of this was posted." in summary, summary
+        assert f"- {silent} questions were in the private log before this run." in summary, summary
+    passes, summary, warnings = run(AGENT_MODE="silent", SUBMISSION_LOG=log("full", 20))
+    assert passes == [None, None] and warnings == [], (passes, warnings)
+    assert "silent run is complete: 20 questions are in the log" in summary, summary
+
+    # blend: only as silent until a setup counts it
+    passes, summary, warnings = run(AGENT_MODE="blend:both", SUBMISSION_LOG=log("blend", 0))
+    assert [(a.mode, a.room) for a in passes] == [("silent", 20)] * 2 and len(warnings) == 1, (passes, warnings)
+    assert passes[0].tools == agent_forecaster.tools(True)
+    real_setups = setups.SETUPS
+    try:
+        setups.SETUPS = (*real_setups, setups.Setup("s99", None, "x", agent=True))
+        passes, summary, warnings = run(AGENT_MODE="blend", SUBMISSION_LOG=log("counts", 20))
+        assert [(a.mode, a.room) for a in passes] == [("blend", None)] * 2 and warnings == [], (passes, warnings)
+    finally:
+        setups.SETUPS = real_setups
+
+    # the Test Bot's input, for that run only; it keeps no log
+    passes, summary, _ = run("test_questions", TRIAL_AGENT="blend:both", AGENT_MODE="off")
+    assert [(a.mode, a.room) for a in passes] == [("blend", None)], passes
+    assert "- On trial (Test Bot inputs): agent `blend:both`." in summary, summary
+    passes, summary, _ = run("test_questions", TRIAL_AGENT="off")
+    assert passes == [None] and "On trial" not in summary, (passes, summary)
+    print("second forecaster: ok")
 
 
 def check_scorecard() -> None:
@@ -4629,6 +4732,7 @@ if __name__ == "__main__":
     check_model_watch()
     check_model_tags()
     check_extra_forecasters()
+    check_second_forecaster()
     check_scorecard()
     check_aggregation()
     check_guards()

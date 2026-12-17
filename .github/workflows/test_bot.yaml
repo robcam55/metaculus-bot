@@ -35,6 +35,11 @@ on:
       research_tools:
         description: "Research tool setting to try on your key, e.g. basic:5 or filtered:4 (empty: RESEARCH_TOOLS)"
         default: ""
+      agent:
+        description: "Second forecaster, on your key only: silent posts nothing of its own, blend averages it in, both lets its code open pages"
+        type: choice
+        options: ["off", silent, "silent:both", blend, "blend:both"]
+        default: "off"
 
 # Add concurrency group to prevent parallel runs
 concurrency:
@@ -117,4 +122,5 @@ jobs:
           TRIAL_PARSER_MODEL: ${{ inputs.parser }}
           TRIAL_EXTRA_FORECASTERS: ${{ inputs.extra }}
           TRIAL_RESEARCH_TOOLS: ${{ inputs.research_tools }}
+          TRIAL_AGENT: ${{ inputs.agent }}
           TRIAL_RAW_TRACE: "true" # logs each research reply's block types, tool inputs and the first 400 characters code printed; Test Bot only

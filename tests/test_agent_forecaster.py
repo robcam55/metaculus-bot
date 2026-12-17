@@ -1,0 +1,560 @@
+"""The second forecaster (agent_forecaster.py): its conversation with a stand-in for Anthropic's
+API, how it reads an answer, the even blend, and the choice of mode."""
+
+import asyncio
+import json
+import math
+import os
+import random
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import numpy as np
+from forecasting_tools import BinaryQuestion, DateQuestion, MultipleChoiceQuestion, NumericQuestion, Percentile
+from forecasting_tools.data_models.questions import DiscreteQuestion
+
+import agent_forecaster as af
+import forecast_guards as guards
+import setups
+import spend
+from fake_anthropic import USAGE, FakeAnthropic, code, error, fetch, link, reply, search, text, thinking
+
+guards.install()
+OPUS = "anthropic/claude-opus-5-5"
+
+
+def binary(**more):
+    return BinaryQuestion(
+        question_text="Will it exceed 40?", page_url="https://www.metaculus.com/questions/77/",
+        resolution_criteria="Per https://source.example/table.", **more,
+    )
+
+
+def numeric(low=0.0, high=100.0, open_low=True, open_high=True, steps=None, **more):
+    kind = DiscreteQuestion if steps else NumericQuestion
+    return kind(
+        question_text="How many?", lower_bound=low, upper_bound=high, open_lower_bound=open_low,
+        open_upper_bound=open_high, **{"zero_point": None, **more}, **({"cdf_size": steps + 1} if steps else {}),
+    )
+
+
+def answer(values, below=None, above=None, levels=af.LEVELS):
+    lines = ["The table shows 41.2 on December 16.", ""]
+    if below is not None:
+        lines.append(f"Chance below range: {below}%")
+    if above is not None:
+        lines.append(f"Chance above range: {above}%")
+    return "\n".join(lines + [f"Percentile {level}: {value}" for level, value in zip(levels, values)])
+
+
+def heights(distribution):
+    return np.array([p.percentile for p in distribution.get_cdf()])
+
+
+class Conversation(unittest.TestCase):
+    """Whole runs through the real library, streaming from a server on this machine."""
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(af, "RETRY_WAIT_S", 0.01))
+        # The prices the cost checks are worked out with, whatever list litellm has
+        self.enterContext(mock.patch.object(spend, "_anthropic_tokens", lambda *a: 0.0))
+
+    def go(self, *script, question=None, limit=20.0, cancel_after=None, **agent):
+        fake = FakeAnthropic(*script)
+        self.addCleanup(fake.close)
+        question = question or binary()
+        forecaster = af.Agent("silent", client=fake.client, **agent)
+        forecaster.time_limit = limit
+
+        async def main():
+            run = forecaster.start(question, af.brief(question, "Today is 2026-12-17."))
+            await run.over(cancel_after)
+            return run
+
+        with spend.collecting() as ledger, spend.tagged(question=question.page_url):
+            run = asyncio.run(main())
+        return run, fake, ledger
+
+    def test_a_whole_conversation(self):
+        first = [thinking(), *search(1), *fetch(1), thinking("SIG2==")]
+        second = [*code(1), thinking("SIG3=="), link(1)]
+        third = [*fetch(2, "https://source.example/data?from=2020"), text("The table says 41.2.\n\n"), text("Probability: 63%")]
+        with self.assertLogs(level="INFO") as logs:
+            run, fake, ledger = self.go(
+                reply(*first, stop="pause_turn", container="container_1"),
+                reply(*second, stop="tool_use", container="container_1"),
+                reply(*third),
+            )
+        self.assertEqual((run.status, run.value, run.text), ("answered", 0.63, "The table says 41.2.\n\nProbability: 63%"))
+        self.assertEqual((run.requests, run.resumes, run.searches, run.pages, run.links, run.code_runs), (3, 1, 1, 2, 1, 1))
+        one, two, three = fake.requests
+        for body in fake.requests:  # what must not change between requests, for the cache and the thinking checks
+            self.assertEqual({k: v for k, v in body.items() if k not in ("messages", "container")},
+                             {k: v for k, v in one.items() if k != "messages"})
+        self.assertEqual(one["model"], "claude-opus-5-5")
+        self.assertEqual(one["output_config"], {"effort": "high"})
+        self.assertNotIn("thinking", one)
+        self.assertNotIn("tool_choice", one)
+        self.assertNotIn("container", one)
+        self.assertEqual([two["container"], three["container"]], ["container_1"] * 2)
+        # A pause gets its own reply back and nothing else; a tool call gets only its results
+        self.assertEqual(two["messages"], [*one["messages"], {"role": "assistant", "content": first}])
+        results = [{
+            "type": "tool_result", "tool_use_id": "toolu_open_link_1",
+            "content": "web_fetch can open this address now: https://source.example/data?from=2020",
+        }]
+        self.assertEqual(three["messages"][2:], [{"role": "assistant", "content": second}, {"role": "user", "content": results}])
+        self.assertEqual(three["messages"][:2], two["messages"])
+        # 3 requests: 100 plain, 2,000 written, 10,000 read and 500 out each, and a search each
+        cost = 3 * (100 * 4e-6 + 2000 * 5e-6 + 10000 * 0.2e-6 + 500 * 20e-6 + 0.01)
+        self.assertAlmostEqual(run.cost, cost)
+        self.assertAlmostEqual(ledger.total(), cost)
+        self.assertEqual({(c.part, c.question, c.model) for c in ledger.calls}, {("agent", binary().page_url, OPUS)})
+        self.assertEqual(ledger.calls[0].prompt_tokens, 12100)
+        self.assertIn("Second forecaster", "\n".join(spend.breakdown("X", ledger)))
+        # The log is public: what it looked up, never what it read
+        logged = "\n".join(logs.output)
+        for expected in ("search 'latest figure': 1 results", "open https://source.example/table:", "exit 0", "Probability: 63%"):
+            self.assertIn(expected, logged)
+        for secret in ("SECRET", "SIG", "test-key"):
+            self.assertNotIn(secret, logged)
+
+    def test_what_it_may_open(self):
+        listed = {tool["name"]: tool for tool in af.tools(False)}
+        for name in ("web_search", "web_fetch"):
+            self.assertEqual(listed[name]["blocked_domains"], ["metaculus.com"])
+            self.assertEqual(listed[name]["allowed_callers"], ["direct"])
+        self.assertIs(listed["web_fetch"]["use_cache"], False)
+        self.assertEqual({t["name"]: t for t in af.tools(True)}["web_fetch"]["allowed_callers"], ["direct", "code_execution_20260120"])
+        for address in (
+            "https://www.metaculus.com/questions/1/", "http://metaculus.com", "https://METACULUS.com./x", "ftp://a.example/x",
+            "javascript:alert(1)", "https://user:pass@a.example/", "https://a.example/a b", "https://localhost/x", "a.example/x",
+            "https://a.example/" + "x" * 250, "", None, {"a": 1},
+        ):
+            with self.assertRaises(ValueError, msg=str(address)):
+                af.openable(address)
+        self.assertEqual(af.openable(" https://notmetaculus.com/a?b=1&c=%20#d "), "https://notmetaculus.com/a?b=1&c=%20#d")
+
+    def test_link_tool_replies(self):
+        calls = [link(n, f"https://a.example/{n}") for n in range(af.MAX_LINKS + 1)]
+        run, fake, _ = self.go(
+            reply(*fetch(1), link(90, "https://metaculus.com/x"), link(91, name="no_such_tool"), *calls, stop="tool_use"),
+            reply(text("Probability: 20%")),
+        )
+        sent = fake.requests[1]["messages"][-1]["content"]
+        self.assertEqual([r["type"] for r in sent], ["tool_result"] * (af.MAX_LINKS + 3))
+        self.assertEqual([bool(r.get("is_error")) for r in sent], [True, True] + [False] * af.MAX_LINKS + [True])
+        self.assertIn("off limits", sent[0]["content"])
+        self.assertEqual((run.value, run.links), (0.2, af.MAX_LINKS))
+
+    def test_reminders(self):
+        page = fetch(1)
+        # Unreadable once: told what's wrong, then read
+        run, fake, _ = self.go(reply(*page, text("About 60%, I think.")), reply(text("Probability: 60%")))
+        self.assertEqual((run.value, run.reminders), (0.6, ["unreadable"]))
+        self.assertIn("can't be read", fake.requests[1]["messages"][-1]["content"])
+        # Unreadable twice: no forecast
+        run, fake, _ = self.go(reply(*page, text("No idea.")), reply(text("Still none.")))
+        self.assertEqual((run.value, run.status, len(fake.requests)), (None, "unreadable answer", 2))
+        # No page opened: asked once to open one, and the later answer counts
+        run, fake, _ = self.go(reply(*search(1), text("Probability: 60%")), reply(*page, text("Probability: 70%")))
+        self.assertEqual((run.value, run.reminders), (0.7, ["no page"]))
+        # ... once only, and if what comes then can't be read the first answer stands
+        run, fake, _ = self.go(reply(*fetch(1, error="url_not_accessible"), text("Probability: 60%")), reply(text("Nothing opens.")))
+        self.assertEqual((run.value, run.status, len(fake.requests), run.pages_failed), (0.6, "answered", 2, ["url_not_accessible"]))
+        # ... or if the reminder's request fails
+        run, _, _ = self.go(reply(text("Probability: 60%")), error(400, "invalid_request_error", "no"))
+        self.assertEqual((run.value, run.status), (0.6, "answered, then BadRequestError (invalid_request_error)"))
+
+    def test_replies_that_end_early(self):
+        for stop in ("max_tokens", "refusal", "model_context_window_exceeded", "stop_sequence", "something_new"):
+            run, fake, _ = self.go(reply(*fetch(1), text("Probability: 60%"), stop=stop))
+            self.assertEqual((run.value, run.status, len(fake.requests)), (None, f"reply ended early ({stop})", 1))
+        run, _, _ = self.go(reply())
+        self.assertEqual(run.status, "empty reply")
+        run, fake, _ = self.go(*[reply(*fetch(n), stop="pause_turn") for n in range(9)])
+        self.assertEqual((run.status, len(fake.requests)), ("too many pauses", af.MAX_RESUMES + 1))
+        run, fake, _ = self.go(*[reply(*fetch(n), link(n), stop="tool_use") for n in range(30)])
+        self.assertEqual((run.status, len(fake.requests)), ("too many requests", af.MAX_REQUESTS))
+        dear = {"output_tokens": 80_000}
+        run, fake, _ = self.go(reply(*fetch(1), link(1), stop="tool_use", usage=dear), reply(text("Probability: 60%")))
+        self.assertEqual((run.status, len(fake.requests)), ("cost limit", 1))
+        # The answer before a reminder outlives the cost limit
+        run, fake, _ = self.go(reply(text("Probability: 60%"), usage=dear))
+        self.assertEqual((run.status, run.value, len(fake.requests)), ("answered, then cost limit", 0.6, 1))
+
+    def test_a_failure_is_tried_once_more(self):
+        good = reply(*fetch(1), text("Probability: 60%"))
+        for bad in (reply(*search(1), text("x"), fail=2), reply(fail=-1), error(529, "overloaded_error", "Overloaded"), error(500, "api_error", "x")):
+            run, fake, ledger = self.go(bad, good)
+            self.assertEqual((run.value, len(fake.requests)), (0.6, 2), bad)
+            self.assertEqual(fake.requests[0], fake.requests[1])
+            self.assertEqual((run.searches, run.pages), (0, 1))  # a lost reply's finds are lost
+            run, fake, _ = self.go(bad, bad, good)
+            self.assertEqual((run.value, len(fake.requests)), (None, 2), bad)
+        for final in (error(400, "invalid_request_error", "bad"), error(401, "authentication_error", "x"), error(429, "rate_limit_error", "x")):
+            run, fake, ledger = self.go(final, good)
+            self.assertEqual((run.value, len(fake.requests)), (None, 1), final)
+            self.assertEqual(sum(ledger.raised.values()), 1)
+        # A cut-off reply costs what had been counted when it broke, and says so
+        run, _, ledger = self.go(reply(*search(1), text("x"), fail=2), good)
+        self.assertTrue(run.cost_is_least)
+        self.assertEqual(len(ledger.calls), 2)
+        self.assertIn("cut off by", ledger.calls[0].stop)
+
+    def test_an_expired_sandbox(self):
+        run, fake, _ = self.go(
+            reply(*fetch(1), *code(1), link(1), stop="tool_use", container="container_1"),
+            error(400, "invalid_request_error", "Container container_1 has expired."),
+            reply(text("Probability: 60%")),
+        )
+        self.assertEqual(run.value, 0.6)
+        self.assertEqual([r.get("container") for r in fake.requests], [None, "container_1", None])
+
+    def test_the_time_limit(self):
+        started = time.monotonic()
+        run, fake, ledger = self.go(reply(*search(1), *fetch(1), text("Probability: 60%"), stall=(4, 30)), limit=0.6)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual((run.value, run.status), (None, "time limit"))
+        self.assertTrue(run.cost_is_least)
+        self.assertGreater(run.cost, 0)
+        self.assertAlmostEqual(ledger.total(), run.cost)
+        for _ in range(40):  # the connection is closed, not left running
+            if fake.dropped:
+                break
+            time.sleep(0.05)
+        self.assertEqual(fake.dropped, 1)
+        # An answer it already had is kept
+        run, _, _ = self.go(reply(text("Probability: 60%")), reply(text("x"), stall=(0, 30)), limit=0.8)
+        self.assertEqual((run.value, run.status), (0.6, "answered, then time limit"))
+
+    def test_cancelled_with_its_question(self):
+        started = time.monotonic()
+        with self.assertLogs(level="INFO") as logs:
+            run, fake, ledger = self.go(reply(*search(1), text("x"), stall=(2, 30)), cancel_after=0.6)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual((run.value, run.status, run.requests), (None, "cancelled", 1))
+        self.assertGreater(ledger.total(), 0)
+
+    def test_the_run_limits(self):
+        question = binary()
+        self.enterContext(mock.patch.object(af, "AT_ONCE", 3))
+        fake = FakeAnthropic(lambda body: reply(*fetch(1), text("Probability: 60%"), stall=(2, 0.3)))
+        self.addCleanup(fake.close)
+        busy, most = [0], [0]
+        agent = af.Agent("silent", client=fake.client, room=5)
+        real = agent._converse
+
+        async def counted(*args):
+            busy[0] += 1
+            most[0] = max(most[0], busy[0])
+            await real(*args)
+            busy[0] -= 1
+
+        agent._converse = counted
+
+        async def main():
+            started = [agent.start(question, "told") for _ in range(8)]
+            for run in filter(None, started):
+                await run.over()
+            return started
+
+        self.assertEqual([r and r.value for r in asyncio.run(main())], [0.6] * 5 + [None] * 3)
+        self.assertEqual(most[0], 3)
+        with mock.patch.object(af, "STARTED", time.monotonic() - af.LAST_START_S - 1):
+            run, fake, _ = self.go(reply(text("Probability: 60%")))
+        self.assertEqual((run.status, run.requests, fake.requests), ("not started: too late in the run", 0, []))
+
+    def test_no_library_or_key(self):
+        agent = af.Agent("silent")
+
+        async def main():
+            run = agent.start(binary(), "told")
+            await run.over()
+            return run
+
+        with mock.patch.dict(os.environ):
+            os.environ.pop("ANTHROPIC_API_KEY", None)
+            run = asyncio.run(main())
+        self.assertEqual((run.value, run.status), (None, "KeyError"))
+        with mock.patch.dict(sys.modules, {"anthropic": None}), mock.patch.dict(os.environ, ANTHROPIC_API_KEY="k"):
+            run = asyncio.run(main())
+        self.assertEqual((run.value, run.status), (None, "ModuleNotFoundError"))
+
+    def test_the_trace_is_for_the_test_bot(self):
+        with mock.patch.dict(os.environ, {spend.TRACE_VARIABLE: "true"}), self.assertLogs(level="INFO") as logs:
+            self.go(reply(*fetch(1), *code(1), text("Probability: 60%")))
+        traced = next(line for line in logs.output if "Agent trace: " in line)
+        shape = json.loads(traced.split("Agent trace: ", 1)[1])
+        self.assertEqual([b["type"] for b in shape["blocks"]], [
+            "server_tool_use", "web_fetch_tool_result", "server_tool_use", "bash_code_execution_tool_result", "text"])
+        self.assertNotIn("SECRET-PAGE-TEXT", traced)
+
+
+class Brief(unittest.TestCase):
+    def test_what_it_is_told(self):
+        question = binary(background_info="Since 2020.", fine_print="Rounded down.")
+        told = af.brief(question, "Today is 2026-12-17 (14:00 UTC).", "**Headline** one")
+        for expected in ("Today is 2026-12-17", "Will it exceed 40?", "https://source.example/table", "Since 2020.",
+                         "Rounded down.", "unchecked leads", "**Headline** one", "\nProbability: ZZ%"):
+            self.assertIn(expected, told)
+        self.assertNotIn("metaculus.com/questions", told)
+        self.assertNotIn("News items", af.brief(question, "Today."))
+
+    def test_a_number_question(self):
+        told = af.brief(numeric(open_low=False, unit_of_measure="$B"), "Today.")
+        self.assertIn("runs from 0 to 100. The answer cannot land below 0. The answer can land above 100.", told)
+        self.assertNotIn("Chance below range", told)
+        self.assertIn("Chance above range: Y%\nPercentile 5: XX", told)
+        self.assertIn("plain numbers in $B:", told)
+        told = af.brief(numeric(-0.5, 9.5, False, True, steps=10), "Today.")
+        self.assertIn("Only whole steps count: 0 to 9 in steps of 1.", told)
+
+    def test_options(self):
+        told = af.brief(MultipleChoiceQuestion(question_text="Which?", options=["A: one", "B"]), "Today.")
+        self.assertIn("- A: one\n- B", told)
+
+    def test_which_questions(self):
+        self.assertTrue(af.asks(binary()))
+        self.assertTrue(af.asks(numeric(steps=10)))
+        self.assertFalse(af.asks(binary(conditional_type="yes")))
+        from datetime import datetime
+
+        self.assertFalse(af.asks(DateQuestion(
+            question_text="When?", lower_bound=datetime(2026, 1, 1), upper_bound=datetime(2027, 1, 1),
+            open_lower_bound=True, open_upper_bound=True,
+        )))
+
+
+RISING = (20, 24, 30, 34, 38, 41, 44, 48, 53, 60, 66)
+
+
+class Reading(unittest.TestCase):
+    def test_yes_no_and_options(self):
+        self.assertEqual(af.read("So.\n\n**Probability: 7.5%**", binary()), 0.075)
+        self.assertEqual(af.read("Probability: 0%", binary()), 0.01)  # the panel's own limits
+        question = MultipleChoiceQuestion(question_text="Which?", options=["Red", "Blue", "None"])
+        self.assertEqual(af.read("Report.\n\nRed: 60%\nBlue: 39.5%\nNone: 0.5%", question).to_dict()["Red"] > 0.59, True)
+        for wrong in ("", "Likely.", "Probability: 120%", "Probability: 20%\nBut maybe more."):
+            with self.assertRaises(ValueError, msg=wrong):
+                af.read(wrong, binary())
+        for wrong in ("Red: 60%\nBlue: 40%", "Red: 60%\nBlue: 60%\nNone: 0%", "Red is likely."):
+            with self.assertRaises(ValueError, msg=wrong):
+                af.read(wrong, question)
+
+    def test_a_curve(self):
+        question = numeric()
+        curve = heights(af.read(answer(RISING, 1, 2), question))
+        places = np.linspace(0, 100, 201)
+        points = [0, *RISING, 100], [0.01, *(level / 100 for level in af.LEVELS), 0.98]
+        # Straight lines through everything stated, then the package's scaling, as the sealed test did
+        expected = question_scale(question, np.interp(places, *points))
+        np.testing.assert_allclose(curve, expected, atol=2e-9)
+
+    def test_forms_that_read_the_same(self):
+        question = numeric(unit_of_measure="million people")
+        plain = heights(af.read(answer(RISING, 1, 2), question))
+        for text_ in (
+            answer([f"{v}.0" for v in RISING], 1, 2),
+            answer([f"{v} million people" for v in RISING], 1, 2),
+            answer([f"**{v}**" for v in RISING], 1, 2),
+            answer(RISING, 1, 2).replace("Percentile ", "- P"),
+            answer(RISING, 1, 2).replace("Chance below range", "Chance below the range"),
+            answer(RISING, 1, 2).replace("\nPercentile", "\n\nPercentile"),
+            "\n".join(["Report.", *[f"Percentile {p}: {v}" for p, v in zip(af.LEVELS, RISING)], "Chance below range: 1%", "Chance above range: 2%"]),
+        ):
+            np.testing.assert_allclose(heights(af.read(text_, question)), plain, err_msg=text_)
+        big = numeric(0, 5e6)
+        np.testing.assert_allclose(
+            heights(af.read(answer([f"${v * 10000:,}" for v in RISING], 0, 0), big)),
+            heights(af.read(answer([v * 10000 for v in RISING], 0, 0), big)),
+        )
+
+    def test_unreadable_numbers(self):
+        question = numeric(unit_of_measure="million")
+        bad = {
+            "a scale word": answer([f"{v} billion" for v in RISING], 1, 2),
+            "scientific": answer([f"{v}e0" for v in RISING], 1, 2),
+            "a range": answer([f"{v}-{v + 1}" for v in RISING], 1, 2),
+            "falling": answer(RISING[::-1], 1, 2),
+            "missing the top": answer(RISING[:8], 1, 2),
+            "missing the bottom": answer(RISING[3:], 1, 2, af.LEVELS[3:]),
+            "twice the same level": answer(RISING, 1, 2, (5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 90)),
+            "text after": answer(RISING, 1, 2) + "\nThat is my forecast.",
+            "nothing": "I can't tell.",
+            "both outside": answer(RISING, 60, 60),
+            "a hundred percent": answer(RISING, 120, 0),
+            "nan": answer(["nan"] * 11, 1, 2),
+        }
+        for name, text_ in bad.items():
+            with self.assertRaises(ValueError, msg=name):
+                af.read(text_, question)
+
+    def test_a_wrong_unit_is_caught(self):
+        question = numeric(0, 100)
+        for values, below, above in (
+            ([v * 1000 for v in RISING], 1, 2),  # everything above the range, but a 2% chance of it
+            ([v / 1000 for v in RISING], 30, 2),  # everything just inside, but a 30% chance below
+            ([-v for v in RISING[::-1]], 1, 2),
+            ([v + 55 for v in RISING], 1, 2),  # the upper half beyond the range
+        ):
+            with self.assertRaises(ValueError):
+                af.read(answer(values, below, above), question)
+        closed = numeric(0, 100, False, False)
+        for values in ([v * 1000 for v in RISING], [v - 40 for v in RISING]):
+            with self.assertRaises(ValueError):
+                af.read(answer(values), closed)
+
+    def test_mass_outside_the_range(self):
+        question = numeric(0, 100)
+        curve = heights(af.read(answer([v + 70 for v in RISING], 0.1, 80), question))
+        self.assertAlmostEqual(1 - curve[-1], 0.8, delta=0.01)
+        # Nearly everything above: no percentile is left inside
+        curve = heights(af.read(answer([v + 100 for v in RISING], 0.1, 98), question))
+        self.assertAlmostEqual(1 - curve[-1], 0.98, delta=0.02)
+        for closed_low in (True, False):
+            one_sided = numeric(0, 100, not closed_low, True)
+            curve = heights(af.read(answer([v + 100 for v in RISING], None if closed_low else 0.1, 98), one_sided))
+            self.assertAlmostEqual(1 - curve[-1], 0.98, delta=0.02)
+        # The line left out: the bot's own tail rule stands in
+        curve = heights(af.read(answer(RISING), question))
+        self.assertGreater(1 - curve[-1], 0.005)
+
+    def test_every_shape_of_question(self):
+        rng = random.Random(7)
+        for _ in range(400):
+            steps = rng.choice([None, None, 3, 10, 45, 120])
+            low = rng.choice([0, -50, 1000, 0.001])
+            high = low + rng.choice([1, 100, 25000, 0.02])
+            zero = None
+            if steps is None and rng.random() < 0.3 and low > 0:
+                zero = low - 0.5 * (high - low)
+            open_low, open_high = rng.random() < 0.5, rng.random() < 0.5
+            question = numeric(low, high, open_low, open_high, steps, zero_point=zero)
+            center, width = low + (high - low) * rng.uniform(-0.1, 1.1), (high - low) * 10 ** rng.uniform(-4, -0.3)
+            values = sorted(center + width * rng.gauss(0, 1) for _ in af.LEVELS)
+            if not open_low:
+                values = [max(v, low) for v in values]
+            if not open_high:
+                values = [min(v, high) for v in values]
+            if zero is not None:
+                values = [max(v, zero + 1e-9 * (high - low)) for v in values]
+            share = lambda test: sum(map(test, values)) / len(values)
+            below = round(100 * share(lambda v: v <= low), 1) if open_low else None
+            above = round(100 * share(lambda v: v >= high), 1) if open_high else None
+            if (below or 0) + (above or 0) >= 99.5:
+                continue
+            try:
+                forecast = af.read(answer([np.format_float_positional(v, trim="-") for v in values], below, above), question)
+            except ValueError as e:
+                self.assertRegex(str(e), "chance (below|above) the range|Percentiles at indices|too close", (values, question))
+                continue
+            legal(self, heights(forecast), question)
+
+
+def question_scale(question, raw):
+    from forecasting_tools import NumericDistribution
+
+    any_ = NumericDistribution.from_question([Percentile(percentile=0.1, value=20), Percentile(percentile=0.9, value=80)], question)
+    return np.array(any_._standardize_cdf(list(raw)))
+
+
+def legal(test, curve, question):
+    """Metaculus's own rules for a number forecast."""
+    size = question.cdf_size - 1
+    steps = np.diff(curve)
+    test.assertGreaterEqual(steps.min(), 0.01 / size - 1e-12)
+    test.assertLessEqual(steps.max(), 0.2 * 200 / size + 1e-9)
+    test.assertGreaterEqual(curve[0], 0.001) if question.open_lower_bound else test.assertEqual(curve[0], 0)
+    test.assertLessEqual(curve[-1], 0.999) if question.open_upper_bound else test.assertEqual(curve[-1], 1)
+
+
+class Blend(unittest.TestCase):
+    def test_chances(self):
+        self.assertAlmostEqual(af.even_blend(0.2, 0.6, binary()), 0.4)
+        question = MultipleChoiceQuestion(question_text="Which?", options=["Red", "Blue"])
+        red, blue = (guards.option_list([guards.OptionGuess(option_name="Red", probability=p), guards.OptionGuess(option_name="Blue", probability=1 - p)], question.options) for p in (0.9, 0.2))
+        self.assertAlmostEqual(af.even_blend(red, blue, question).to_dict()["Red"], 0.55)
+
+    def test_curves(self):
+        """The posted blend is the average of the two curves each would have posted alone."""
+        rng = random.Random(3)
+        for _ in range(50):
+            steps = rng.choice([None, 8, 45])
+            question = numeric(0, 100, rng.random() < 0.5, rng.random() < 0.5, steps)
+
+            def some(spread, levels):
+                values = sorted(min(99.0, max(1.0, rng.gauss(50, spread))) for _ in levels)
+                points = [Percentile(percentile=p, value=v) for p, v in zip(levels, values)]
+                return guards.mixture([guards.NumericDistribution.from_question(points, question)], question)
+
+            levels = (0.1, 0.2, 0.4, 0.6, 0.8, 0.9)
+            panel = guards.mixture([some(rng.choice([0.5, 5, 30]), levels) for _ in range(5)], question)
+            own = af.read(answer(sorted(round(min(99.0, max(1.0, rng.gauss(40, rng.choice([0.3, 4, 25])))), 3) for _ in af.LEVELS),
+                                 0 if question.open_lower_bound else None, 0 if question.open_upper_bound else None), question)
+            blended = heights(af.even_blend(panel, own, question))
+            np.testing.assert_allclose(blended, (heights(panel) + heights(own)) / 2, atol=2e-6)
+            legal(self, blended, question)
+
+
+class Choosing(unittest.TestCase):
+    def mode(self, wanted, testing=False, route="anthropic", counts=False, recorded=0):
+        return af.choose(wanted, testing=testing, route=route, counts=counts, recorded=recorded)
+
+    def test_every_doubt_is_off_or_silent(self):
+        for wanted in ("", "off", " OFF "):
+            self.assertEqual(self.mode(wanted), af.Choice("off"))
+        for wanted in ("on", "true", "silnt", "silent:all", "blend:50", "1"):
+            choice = self.mode(wanted)
+            self.assertEqual((choice.mode, choice.warn), ("off", True), wanted)
+        self.assertEqual(self.mode("silent"), af.Choice("silent"))
+        self.assertEqual(self.mode("Silent:both"), af.Choice("silent", True))
+        self.assertEqual(self.mode("silent", route="openrouter").mode, "off")
+        self.assertEqual(self.mode("silent", recorded=None).mode, "off")
+        self.assertEqual(self.mode("silent", recorded=af.SILENT_QUESTIONS - 1).mode, "silent")
+        done = self.mode("silent", recorded=af.SILENT_QUESTIONS)
+        self.assertEqual((done.mode, done.warn), ("off", False))
+
+    def test_blend_needs_a_setup_that_counts_it(self):
+        choice = self.mode("blend")
+        self.assertEqual((choice.mode, choice.warn), ("silent", True))
+        self.assertEqual(self.mode("blend", recorded=af.SILENT_QUESTIONS).mode, "off")
+        self.assertEqual(self.mode("blend", counts=True, recorded=None).mode, "blend")
+        self.assertEqual(self.mode("blend", testing=True, recorded=None).mode, "blend")
+        # Rob hasn't said yes to the blend: no setup counts it yet
+        self.assertFalse(any(setup.agent for setup in setups.SETUPS))
+
+    def test_counting_silent_questions(self):
+        records = [
+            {"version": 1, "question_id": 1},
+            {"agent": {"mode": "silent", "requests": 3}},
+            {"agent": {"mode": "silent", "requests": 1, "payload": None}},
+            {"agent": {"mode": "silent", "requests": 0}},
+            {"agent": {"mode": "blend", "requests": 3}},
+            {"agent": None},
+        ]
+        self.assertEqual(af.silent_count(records), 2)
+
+
+class RunPage(unittest.TestCase):
+    def test_rows(self):
+        self.assertEqual(af.page([], "off"), [])
+        self.assertIn("12 questions were in the private log", "\n".join(af.page([], "silent", 12)))
+        good = af.Run("https://www.metaculus.com/questions/77/", "answered", 0.63, panel=0.5, seconds=200, cost=0.7, requests=3, searches=4, pages=2)
+        bad = af.Run("https://www.metaculus.com/questions/78/", "time limit", seconds=600, cost=0.5, cost_is_least=True, requests=2, pages_failed=["x"])
+        late = af.Run("https://www.metaculus.com/questions/79/", "not started: too late in the run")
+        page = "\n".join(af.page([good, bad, late], "silent", 3))
+        self.assertIn("| [77](https://www.metaculus.com/questions/77/) | answered | 63.0% | 50.0% | 4 | 2 | 0 | 200s | $0.70 |", page)
+        self.assertIn("| time limit | - | - | 0 | 0 (+1 failed) | 0 | 600s | at least $0.50 |", page)
+        self.assertIn("1 of 3 gave a forecast. $1.20 in all, $0.60 and 400 seconds a question.", page)
+        numbers = af.read(answer(RISING, 1, 2), numeric())
+        self.assertRegex(af.short(numbers), r"^2\d\.\d+ / 4\d\.?\d* / 6\d\.\d+$")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -213,16 +213,42 @@ def _split_differences(scores: dict) -> list[str]:
     ]
 
 
+def _second_forecaster(pairs: dict) -> list[str]:
+    """What the second forecaster (agent_forecaster.py) would have added, question by question."""
+    if not pairs:
+        return []
+    lines = [
+        "", "**Second forecaster**", "",
+        "Paired on the same questions, in spot peer points: its own forecast, and the even average of the two, "
+        "each minus the panel's. A question it gave no forecast for counts as 0, because the panel's stands. "
+        "Silent and blended questions both count. A few dozen can't tell a gain of 3 points from none.", "",
+        "| Tournament | Type | Questions | No forecast | Its own − panel ± SE | Even average − panel ± SE |",
+        "|---|---|---:|---:|---:|---:|",
+    ]
+    for key, values in sorted(pairs.items()):
+        missing = sum(v is None for v in values)
+        alone, even = zip(*(v or (0.0, 0.0) for v in values))
+        lines.append(
+            f"| {' | '.join(key)} | {len(values)} | {missing} | {_mean_se(list(alone))} | {_mean_se(list(even))} |"
+        )
+    return lines
+
+
 def report(questions: list[dict], records: list[dict]) -> list[str]:
     """Match one saved submission to each scored question and summarize by arm."""
     by_id = defaultdict(list)
+    silent = {}  # the second forecaster's silent lines, by the submission they ran beside
     for record in records:
-        if isinstance(record, dict) and record.get("version") == 1 and isinstance(record.get("question_id"), int):
+        if not isinstance(record, dict) or record.get("version") != 1:
+            continue
+        if isinstance(record.get("question_id"), int):
             by_id[record["question_id"]].append(record)
+        elif isinstance(record.get("agent_for"), int) and isinstance(record.get("agent"), dict):
+            silent[record["agent_for"], record.get("posted_at")] = record["agent"]
     frequencies = Counter(q["question_id"] for q in questions if isinstance(q.get("question_id"), int))
     exclusions, skipped = Counter(), Counter()
     scores, grids, changes = defaultdict(list), defaultdict(list), defaultdict(list)
-    independent = defaultdict(list)
+    independent, second = defaultdict(list), defaultdict(list)
     matched = 0
     for q in questions:
         tournament = _tournament(q)
@@ -261,12 +287,33 @@ def report(questions: list[dict], records: list[dict]) -> list[str]:
                 independent[key].append(peer)
             if grid:
                 grids[key].append(grid)
+        points, panel = (50 if grid else 100), full
+        try:
+            if "panel" in r:  # a blend was posted: the panel's own forecast is beside it
+                panel, _ = _outcome(q, r, r["panel"], submitted=False)
+                if not 0 < panel < 1:
+                    raise ValueError("Invalid probability")
+        except _BAD_DATA:
+            skipped["invalid panel forecast"] += 1
+            continue
+        if agent := r.get("agent") or silent.get((qid, r["posted_at"])):
+            try:
+                pair = None
+                if agent["payload"] is not None:
+                    own, _ = _outcome(q, r, agent["payload"], submitted=False)
+                    if not 0 < own < 1:
+                        raise ValueError("Invalid probability")
+                    pair = tuple(points * math.log(p / panel) for p in (own, (own + panel) / 2))
+                for key in [("Both", "all"), (tournament, "all"), (tournament, q["question_type"])]:
+                    second[key].append(pair)
+            except _BAD_DATA:
+                skipped["invalid second forecast"] += 1
         for model, alternative in _alternatives(r, skipped).items():
             try:
                 p, _ = _outcome(q, r, alternative, submitted=False)
                 if not 0 < p < 1 or not isinstance(model, str) or not model.strip():
                     raise ValueError("Invalid model or alternative")
-                gain = (50 if grid else 100) * (math.log(full) - math.log(p))
+                gain = points * (math.log(panel) - math.log(p))
             except _BAD_DATA:
                 skipped["invalid alternative"] += 1
                 continue
@@ -313,11 +360,13 @@ def report(questions: list[dict], records: list[dict]) -> list[str]:
     if changes:
         lines += [
             "", "**Marginal contribution by model**", "",
-            "Positive values favor the full pool. Each pair compares the submission with the same panel "
-            "without every draw from the named model, in spot peer points.", "",
+            "Positive values favor the full pool. Each pair compares the panel's forecast (the submission, "
+            "unless the second forecaster was averaged in) with the same panel without every draw from the "
+            "named model, in spot peer points.", "",
             "| Tournament | Research | Type | Model omitted | Pairs | Full − without ± SE |",
             "|---|---|---|---|---:|---:|",
         ]
         for key, values in sorted(changes.items()):
             lines.append(f"| {' | '.join(key)} | {len(values)} | {_mean_se(values)} |")
+    lines.extend(_second_forecaster(second))
     return lines

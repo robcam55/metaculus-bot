@@ -170,6 +170,45 @@ class ScoreTests(unittest.TestCase):
         self.assertIn("Excluded model comparisons — invalid alternative (1).", lines)
         self.assertNotIn("| B |", "\n".join(lines))
 
+    def test_second_forecaster_is_paired_with_the_panel(self):
+        def own(payload, mode="silent"):
+            return {"mode": mode, "requests": 3, "payload": payload}
+
+        def silent(r, payload):
+            return {"version": 1, "agent_for": r["question_id"], "post_id": r["post_id"],
+                    "started_at": r["started_at"], "posted_at": r["posted_at"], "agent": own(payload)}
+
+        # Resolved no. The panel gave that .8, the second forecaster .4, their average .6
+        (q1, r1), (q2, r2) = pair(1), pair(2)
+        before = scoring.report([q1, q2], [r1, r2])
+        self.assertNotIn("Second forecaster", "\n".join(before))
+        lines = scoring.report([q1, q2], [silent(r1, {"probability_yes": .6}), r1, r2, silent(r2, None)])
+        self.assertEqual(lines[:len(before)], before)  # silent lines change nothing else
+        alone, even = 100 * math.log(.5), 100 * math.log(.75)
+        row = f"| 2 | 1 | {alone / 2:+.2f} ± {-alone / 2:.2f} | {even / 2:+.2f} ± {-even / 2:.2f} |"
+        for key in ("Both | all", "Fall 2026 | all", "Fall 2026 | binary"):
+            self.assertIn(f"| {key} {row}", lines)
+        # A line from another submission of the question isn't this one's
+        other = {**silent(r1, {"probability_yes": .6}), "posted_at": "2026-12-01T00:20:00Z"}
+        self.assertEqual(scoring.report([q1, q2], [r1, r2, other]), before)
+        # A bad one is left out, and says so
+        lines = scoring.report([q1, q2], [r1, r2, silent(r1, {"probability_yes": 1.0}), silent(r2, {"x": 1})])
+        self.assertIn("Excluded model comparisons — invalid second forecast (2).", lines)
+        self.assertIn("| Fall 2026 | control | all | A | 2 | +69.31 ± 0.00 |", lines)
+
+        # Blended: the posted forecast is the average, and every comparison is with the panel's
+        blended = {**r1, "payload": {"probability_yes": .4}, "panel": {"probability_yes": .2},
+                   "agent": own({"probability_yes": .6}, "blend")}
+        q1["forecast"]["probability_yes"] = .4
+        lines = scoring.report([q1], [blended])
+        self.assertIn(f"| Both | all | 1 | 0 | {alone:+.2f} | {even:+.2f} |", lines)
+        self.assertIn("| Fall 2026 | control | all | A | 1 | +69.31 |", lines)
+
+        # Numbers are scored at half the rate, on the realized bin
+        q, r = pair(3, "discrete", "0")
+        lines = scoring.report([q], [r, silent(r, {"continuous_cdf": [0, .35, .85, 1]})])
+        self.assertIn(f"| Fall 2026 | discrete | 1 | 0 | {50 * math.log(.5):+.2f} | {50 * math.log(.75):+.2f} |", lines)
+
 
 if __name__ == "__main__":
     unittest.main()
