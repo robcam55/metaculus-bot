@@ -46,6 +46,22 @@ class ScoreTests(unittest.TestCase):
         lines = scoring.report(questions, records)
         self.assertIn("| Fall 2026 | binary | 2 | 2 | +4.00 ± 1.41 |", lines)
 
+        # Questions the second forecaster was averaged into don't count for the split, and the
+        # page says how many. One it worked on without a forecast went out as the panel's, and
+        # one outside the trial isn't counted
+        for qid, score, own, trial in ((6, -40, .6, "split"), (7, 5, None, "split"), (8, 0, .6, "targeted")):
+            q, r = pair(qid)
+            q["scores"]["spot_peer_score"] = score
+            r.update(experiment=trial, strategy="targeted", panel={"probability_yes": .2},
+                     agent={"payload": own and {"probability_yes": own}})
+            questions.append(q)
+            records.append(r)
+        self.assertNotIn("Left out", "\n".join(lines))
+        lines = scoring.report(questions, records)
+        self.assertIn("| Fall 2026 | binary | 3 | 2 | +3.67 ± 1.20 |", lines)
+        self.assertIn("Left out: 1 with the second forecaster averaged in", "\n".join(lines))
+        self.assertIn("| Fall 2026 | split / targeted | all | 4 | -5.75 ± 11.43 | 0 |", lines)
+
     def test_paired_points_and_coverage(self):
         binary, br = pair()
         mc, mr = pair(2, "multiple_choice", "a")

@@ -239,6 +239,21 @@ class Conversation(unittest.TestCase):
         self.assertEqual([m["role"] for m in sent], ["user", "assistant", "user", "user"])
         self.assertEqual([b["type"] for b in sent[1]["content"]], ["server_tool_use", "web_fetch_tool_result", "tool_use"])
 
+    def test_a_reply_that_ends_in_a_thought(self):
+        """Anthropic can refuse one that is sent back. What it found goes back without the thought."""
+        run, fake, _ = self.go(reply(*fetch(1), thinking()), reply(text("Probability: 35%")))
+        self.assertEqual((run.value, run.reminders), (0.35, ["unreadable"]))
+        self.assertEqual(
+            [b["type"] for b in fake.requests[1]["messages"][1]["content"]], ["server_tool_use", "web_fetch_tool_result"]
+        )
+        # With nothing but a thought, it is an empty one
+        run, fake, _ = self.go(reply(thinking()), reply(*fetch(1), text("Probability: 35%")))
+        self.assertEqual((run.value, run.reminders), (0.35, ["empty"]))
+        self.assertEqual([m["role"] for m in fake.requests[1]["messages"]], ["user", "user"])
+        # A pause goes back as it came
+        run, fake, _ = self.go(reply(*fetch(1), thinking(), stop="pause_turn"), reply(text("Probability: 35%")))
+        self.assertEqual((run.value, fake.requests[1]["messages"][1]["content"][-1]["type"]), (0.35, "thinking"))
+
     def test_an_answer_in_pieces(self):
         """Cited text comes in pieces, and a blank one can be all that parts two lines."""
         pieces = [text("The table says "), text("41.2 on December 16."), text("\n\n"), text("Probability: 63%")]

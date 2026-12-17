@@ -2,10 +2,10 @@
 The second forecaster: one Claude conversation a question that does its own research.
 
 The panel's forecasts all read the same two short research reports, and none of them can look
-anything up or calculate anything. This forecaster starts from the question alone, searches the
-web, opens live pages, runs code and writes its own forecast. It never sees the panel's web
-research or its forecasts, so the two can be wrong for different reasons. The README's "Second
-forecaster" section has the reasons, the settings and the limits.
+anything up or calculate anything. This forecaster starts from the question and AskNews's
+articles, searches the web, opens live pages, runs code and writes its own forecast. It never sees
+the panel's web research or its forecasts, so the two can be wrong for different reasons. The
+README's "Second forecaster" section has the reasons, the settings and the limits.
 
 AGENT_MODE (a repository variable) turns it on:
 - off, or empty: nothing runs. The default.
@@ -785,6 +785,9 @@ def _quoted(text: str) -> str:
     return text.replace("::", ": :").replace("##[", "# #[")
 
 
+THOUGHTS = ("thinking", "redacted_thinking")
+
+
 def _answer(content: Any) -> str:
     """The text after the reply's last tool call. What follows a thought starts a new paragraph;
     the pieces that cited text comes in belong together."""
@@ -793,7 +796,7 @@ def _answer(content: Any) -> str:
         kind = getattr(block, "type", "")
         if kind == "text":
             text.append(block.text)
-        elif kind in ("thinking", "redacted_thinking"):
+        elif kind in THOUGHTS:
             text.append("\n\n")
         else:
             text = []
@@ -965,6 +968,10 @@ class Agent:
                 # Anthropic's checks on a conversation don't count them. The answer is still read
                 # from the whole reply: there a blank can be all that parts two of its lines
                 content = [b for b in reply.content if b.type != "text" or b.text.strip()]
+                if stop == "end_turn":
+                    # Nor can a finished reply end in a thought when it is sent back
+                    while content and content[-1].type in THOUGHTS:
+                        content.pop()
                 if not content:
                     # It happens after tool results. Anthropic's advice is a new message
                     if "empty" in run.reminders:

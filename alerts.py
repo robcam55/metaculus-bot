@@ -241,7 +241,9 @@ def agent_silent(missed: list[tuple[str, str]]) -> bool:
         f"{_run_link()}\n\n"
         "An error's name on every line usually means Anthropic no longer serves a model or tool"
         " it uses, or an outage. A time or cost limit on every line means the questions need"
-        " more than it may use. It may still cost money: to stop it meanwhile, set the"
+        " more than it may use. \"not started\" and \"cancelled\" aren't faults of its own: the"
+        " run was too far along, the question had failed twice before, or it was about to close."
+        " It may still cost money: to stop it meanwhile, set the"
         " repository variable `AGENT_MODE` to `off`. Leave this issue open until \"The second"
         " forecaster\" table on a run's page shows forecasts again, then close it: if it stops"
         " again, a new issue opens.",

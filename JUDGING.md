@@ -169,10 +169,14 @@ rules say what to tell him.
   scores don't decide this: 20 questions can't see a gain of 3 points. (The first version of this
   rule, of the same day, had it run beside the panel on 20 live questions. That was dropped
   before it ran: Metaculus asks bot makers not to test on open questions.)
+  **Result, 2026-12-17 ([run](https://github.com/robcam55/metaculus-bot/actions/runs/50134525044)):
+  20 of 20 answered, none past its limit (the slowest took 149 seconds), $0.70 each. By this
+  rule: recommend going on.**
 - What it costs is for Rob to weigh, so give it to him by the month: the trial's average times
   170 questions, or 240 in a month with three MiniBench rounds, on top of the $70 or $99 the
   other Claude calls cost. If the average is above $1.25 a question, show him smaller limits and
-  their cost beside it.
+  their cost beside it. At the trial's $0.70 that is about $119 or $168 more, so about $190 or
+  $270 in all.
 - The sealed test of 2026-12-17: 72 questions answered by the audit's own agents before any of
   them resolved (`forward/PROTOCOL.md` in the December audit's folder on Rob's PC). Recommend
   against the blend only if the even average scores clearly worse than what the bot posted
@@ -190,7 +194,8 @@ rules say what to tell him.
   points won't show at 60, where the difference is known to about ±2.5.
 - The by-setup rows and the leaderboard don't decide it (rule 5).
 - The split research trial compares posted scores, and half of a blended forecast isn't the
-  panel's. So read the split only from questions posted before the blend.
+  panel's. So the weekly split table leaves blended questions out, and gets next to no new ones
+  once the blend is on.
 - Rules A to D judge the panel. So the scorecard leaves blended questions out of A's rows, out of
   B's row for s2 on and out of D's rows for the posted aggregate, and C and the rest of D read the
   panel's own forecasts. The row of the blend's own setup has them.

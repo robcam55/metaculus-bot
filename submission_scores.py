@@ -186,7 +186,7 @@ def _alternatives(record: dict, skipped: Counter) -> dict:
     return {model: p for model, p in without.items() if model in panel}
 
 
-def _split_differences(scores: dict) -> list[str]:
+def _split_differences(scores: dict, averaged: int) -> list[str]:
     """Unpaired estimates. Never compare a targeted run to a historical control."""
     rows = []
     for (tournament, arm, kind), treated in sorted(scores.items()):
@@ -207,7 +207,9 @@ def _split_differences(scores: dict) -> list[str]:
         "", "**Split experiment**", "",
         "Different questions in each arm. Includes fallbacks. Only matched scores count. "
         "Check each arm's missed submissions before interpreting a difference. "
-        "Standard errors assume independent questions and require at least two in each arm.", "",
+        "Standard errors assume independent questions and require at least two in each arm."
+        + (f" Left out: {averaged} with the second forecaster averaged in, which aren't the panel's alone."
+           if averaged else ""), "",
         "| Tournament | Type | Targeted | Control | Targeted − control ± SE |",
         "|---|---|---:|---:|---:|", *rows,
     ]
@@ -243,8 +245,8 @@ def report(questions: list[dict], records: list[dict]) -> list[str]:
     frequencies = Counter(q["question_id"] for q in questions if isinstance(q.get("question_id"), int))
     exclusions, skipped = Counter(), Counter()
     scores, grids, changes = defaultdict(list), defaultdict(list), defaultdict(list)
-    independent, second = defaultdict(list), defaultdict(list)
-    matched = 0
+    independent, second, split = defaultdict(list), defaultdict(list), defaultdict(list)
+    matched = averaged = 0
     for q in questions:
         tournament = _tournament(q)
         if not tournament:
@@ -276,8 +278,14 @@ def report(questions: list[dict], records: list[dict]) -> list[str]:
             continue
         matched += 1
         keys = [(tournament, arm, kind) for kind in ("all", q["question_type"])]
+        # Half of a blended forecast isn't the panel's, so it says nothing about the split
+        agent = r.get("agent")
+        blended = isinstance(agent, dict) and agent.get("payload") is not None
+        averaged += blended and arm.startswith("split")
         for key in keys:
             scores[key].append(peer)
+            if not blended:
+                split[key].append(peer)
             if r.get("independent") is True:
                 independent[key].append(peer)
             if grid:
@@ -291,7 +299,7 @@ def report(questions: list[dict], records: list[dict]) -> list[str]:
         except _BAD_DATA:
             skipped["invalid panel forecast"] += 1
             continue
-        if agent := r.get("agent"):
+        if agent:
             try:
                 pair = None
                 if agent["payload"] is not None:
@@ -334,7 +342,7 @@ def report(questions: list[dict], records: list[dict]) -> list[str]:
             subset = independent[key]
             news = f"{len(subset)}, {statistics.mean(subset):+.2f}" if subset else "0"
             lines.append(f"| {' | '.join(key)} | {len(values)} | {_mean_se(values)} | {news} |")
-    lines.extend(_split_differences(scores))
+    lines.extend(_split_differences(split, averaged))
     if grids:
         lines += [
             "", "**Submitted distributions**", "",
