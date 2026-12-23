@@ -559,10 +559,13 @@ def _utc(moment: datetime) -> str:
 
 
 def timeline(question: MetaculusQuestion, now: datetime | None = None) -> str:
-    """Today's date and the question's close and scheduled resolution, for every prompt:
-    without them a model can't tell what is still to come or how much time is left."""
+    """Today's date and the question's opening, close and scheduled resolution, for every
+    prompt: without them a model can't tell what is still to come or how much time is left,
+    nor whether an event came "after this question opens", as some questions ask."""
     now = now or datetime.now(timezone.utc)
     parts = [f"Today is {now:%Y-%m-%d} ({now:%H:%M} UTC)."]
+    if question.open_time:
+        parts.append(f"This question opened {_utc(question.open_time)}.")
     if question.close_time and question.close_time > now:  # past only in a Test Bot trial
         parts.append(f"Forecasting on this question closes {_utc(question.close_time)}.")
     if question.scheduled_resolution_time:
@@ -1050,7 +1053,7 @@ class RcForecastBot(ForecastBot):
       night-to-night noise in rc_trader's own forecasts. When every source fails, the
       question waits for the next run unless it closes first; each run's page on GitHub
       counts what every source returned.
-    - Every prompt gets today's date and the question's close and resolution times.
+    - Every prompt gets today's date and the question's opening, close and resolution times.
     - Each run's page shows what every model call cost, by OpenRouter's own figures, per
       question and per part of the work: each research source, each forecast, and parsing
       with the research summary (spend.py). Measuring changes no request.
