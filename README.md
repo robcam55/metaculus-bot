@@ -224,7 +224,7 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
       or a close one, or "not found" (the tournament's rules allow published forecasts).
 
   Every prompt, the search-backed model's and the forecasters', carries today's date and
-  the question's close and resolution times.
+  the question's opening, close and resolution times.
 
   If one source fails, the other still feeds the forecast, with one exception: when the
   web research (Claude with search) fails or comes back empty, a question that a later
@@ -367,10 +367,10 @@ Cup. A mistyped value turns it off and doesn't stop the bot; the run's page says
 doesn't take date questions; none of the 363 posts saved this season was one.
 
 **What it is told.** The question's own text, background, criteria and fine print, its options
-or its range and unit, today's date, when the question closes and when it should resolve. Also
-what AskNews found, as leads to check: each article's title, a paragraph of it and its link.
-Never the panel's web research, the panel's forecasts or the question's address. It can't open
-metaculus.com, or two sites that publish what other bots forecast there.
+or its range and unit, today's date, and when the question opened, closes and should resolve.
+Also what AskNews found, as leads to check: each article's title, a paragraph of it and its
+link. Never the panel's web research, the panel's forecasts or the question's address. It can't
+open metaculus.com, or two sites that publish what other bots forecast there.
 
 **What one question may use.** 8 searches, 10 pages of up to 25,000 tokens each, code, and 8
 addresses it worked out itself. A PDF comes whole, however long it is. The searches and pages
