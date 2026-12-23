@@ -45,6 +45,12 @@ ROLES = {
     ),
     budget.ANTHROPIC_IDS[budget.HAIKU]: ("parsing forecasts and summaries", "parser"),
 }
+# The older models that answer when a forecaster refuses, watched for retirement only
+STAND_INS = {
+    older: f"the forecasts that {model.removeprefix('anthropic/')} refuses"
+    for model, older in budget.REFUSED_THEN.items()
+    if model.startswith("anthropic/")
+}
 DOCS = "https://platform.claude.com/docs/en"
 
 
@@ -117,11 +123,12 @@ def new_model_issue(model: dict) -> tuple[str, str]:
             f" \"Who pays\" `own-key` and {trial}: three bot-testing-area questions, about"
             " $2, never tournament questions. The run should go green, and the run page's"
             " spend should show a figure for it (litellm has to know its price).",
-            "3. **Is it better.** Not by re-forecasting resolved questions: a newer model's"
-            " training data runs later, so it may already know how they came out. Look for"
-            " evidence gathered before the questions resolved: Metaculus's own bots on it in"
-            " FutureEval, if it runs any; forecasting benchmarks scored on live questions,"
-            " such as ForecastBench; and its price against any gain.",
+            "3. **Is it better.** Re-forecasting resolved questions counts only for ones that"
+            " opened after its training ended, with a check that it doesn't know what happened"
+            " (README, the Opus 5.6 entry): on older ones it may already know how they came out."
+            " Look too for evidence gathered before the questions resolved: Metaculus's own bots"
+            " on it in FutureEval, if it runs any; forecasting benchmarks scored on live"
+            " questions, such as ForecastBench; and its price against any gain.",
             "4. **Switch.** Change its id in `budget.py` (`OPUS`, `SONNET` or `HAIKU`, and"
             " `ANTHROPIC_IDS`), run the offline checks and the Test Bot, and merge, ideally"
             " between MiniBench rounds so each round runs on one model.",
@@ -158,7 +165,7 @@ def check() -> list[str]:
         return ["Claude models: not checked (the list came back empty)."]
     lines: list[str] = []
     listed = {m.get("id") for m in models}
-    for in_use, (role, _) in ROLES.items():
+    for in_use, role in [*((model, role) for model, (role, _) in ROLES.items()), *STAND_INS.items()]:
         if in_use.removeprefix("anthropic/") not in listed:
             opened = alerts.raise_alert(*gone_issue(in_use, role))
             lines.append(f"Claude models: `{in_use}` is no longer listed{_told(opened)}.")

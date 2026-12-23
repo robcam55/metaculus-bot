@@ -553,11 +553,13 @@ def members(questions: list[dict]) -> list[str]:
     versions = sorted({m for _, models in named for m in models if m.startswith("anthropic/claude-opus")})
     if len(versions) < 2:
         return _members_table(questions)
+    parts = [(f"Questions {version} forecast", [q for q, models in named if version in models]) for version in versions]
+    # Sonnet's (a cheaper tier, the Cup), and those from before forecasts named their model
+    parts.append(("Questions with no named Opus forecast", [q for q, models in named if not models & set(versions)]))
     lines: list[str] = []
-    for i, version in enumerate(versions):
-        # questions with no Opus forecast, or only untagged ones, stay with the oldest version
-        part = [q for q, models in named if version in models or (i == 0 and not models & set(versions))]
-        lines += [f"**Questions {version} forecast**", "", *_members_table(part), ""]
+    for heading, part in parts:
+        if part:
+            lines += [f"**{heading}**", "", *_members_table(part), ""]
     return lines[:-1]
 
 

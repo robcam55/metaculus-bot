@@ -81,8 +81,9 @@ as proxies under the existing [judging rules](JUDGING.md).
 * The split table uses only split assignments, including fallbacks, and leaves out questions
   the second forecaster was averaged into. A news-only count shows how often that view reached
   the panel. Its subgroup average is descriptive.
-* These tables don't split by setup: s6 and s7 share each row, the tail calibration
-  included. The scorecard's "By setup" rows keep them apart.
+* These tables don't split by setup: s6 and later ones share each row, the tail calibration
+  included. The scorecard's "By setup" rows keep them apart. In the comparisons that remove
+  one model, an outside model gets a row for each version of Opus it forecast beside.
 * The "Second forecaster" table appears once a question that forecaster worked on has been
   scored. On each question it compares its own forecast, and the even average of the two, with
   the panel's. A question it gave no forecast for counts as 0, because the panel's stands. The
@@ -224,7 +225,7 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
       or a close one, or "not found" (the tournament's rules allow published forecasts).
 
   Every prompt, the search-backed model's and the forecasters', carries today's date and
-  the question's close and resolution times.
+  the question's opening, close and resolution times.
 
   If one source fails, the other still feeds the forecast, with one exception: when the
   web research (Claude with search) fails or comes back empty, a question that a later
@@ -295,7 +296,8 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
     changes) x the square root of the days it trades on each side, wider again with
     earnings or another scheduled release in the window.
   - Each forecast's reasoning and its line in the posted summary name the model that made
-    it, for the scorecard's per-model tables.
+    it, for the scorecard's per-model tables. After a refusal they name the one asked first,
+    and the reasoning says which model answered.
 - **Operational changes.**
   - The Fall 2026 tournament ids are built in, because the pinned `forecasting-tools`
     still points at Summer. `AIB_TOURNAMENT_ID`, `MINIBENCH_ID` and `METACULUS_CUP_ID`
@@ -312,8 +314,9 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
   - The Metaculus Cup workflow is manual-only.
   - **New Claude models are flagged, not switched to.** Once a day `model_watch.yaml`
     lists the models your key can use and opens one issue for each Claude model released
-    since 2026-10-28, saying which role it could take and how to try it. It also opens an
-    issue if a model the bot runs drops off the list. The Test Bot's model inputs try a new
+    since 2026-10-28 that the bot doesn't run, saying which role it could take and how to
+    try it. It also opens an issue if a model the bot runs drops off the list, or the older
+    Opus that answers after a refusal. The Test Bot's model inputs try a new
     model on bot-testing-area questions without a code change (Setup, step 10).
 - **A calibration scorecard in the weekly review (`scorecard.py`).** Mean spot peer score
   per question with its standard error, by tournament and type; binary calibration;
@@ -321,7 +324,8 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
   probability given to the winning option on multiple choice; mean spot peer by kind of
   question (prices and markets, status on a date, sports, reported counts, other, from the
   title), before and under the 2026-10-30 rules, by setup (`setups.py`), and the
-  aggregate against its own members and each model against the most common one.
+  aggregate against its own members and each model against the most common one, once for
+  each version of the panel's Opus.
   [JUDGING.md](JUDGING.md) says which rows judge which change, written before their data
   arrived. Each run's page names the setup it ran.
 
@@ -351,7 +355,8 @@ forecasts count in a tournament.
 look anything up or calculate anything, so they miss the same facts together. The
 [December audit](https://claude.ai/artifact/7u8Ls1kiZH2fzkJPRWzjP2) expects about 3 points more
 a question (1 to 5) from averaging a forecaster like this one half and half with the panel.
-That is an estimate: nothing has been measured on the live bot.
+That is an estimate: nothing has been measured on the live bot. It was made beside the Opus 5.5
+panel, and part of it is the same gain that Opus 5.6 brings (s8), so the two don't add up.
 
 The repository variable `AGENT_MODE` sets it: on GitHub, Settings → Secrets and variables →
 Actions → Variables. A value saved there as a secret is never read.
@@ -367,10 +372,10 @@ Cup. A mistyped value turns it off and doesn't stop the bot; the run's page says
 doesn't take date questions; none of the 363 posts saved this season was one.
 
 **What it is told.** The question's own text, background, criteria and fine print, its options
-or its range and unit, today's date, when the question closes and when it should resolve. Also
-what AskNews found, as leads to check: each article's title, a paragraph of it and its link.
-Never the panel's web research, the panel's forecasts or the question's address. It can't open
-metaculus.com, or two sites that publish what other bots forecast there.
+or its range and unit, today's date, and when the question opened, closes and should resolve.
+Also what AskNews found, as leads to check: each article's title, a paragraph of it and its
+link. Never the panel's web research, the panel's forecasts or the question's address. It can't
+open metaculus.com, or two sites that publish what other bots forecast there.
 
 **What one question may use.** 8 searches, 10 pages of up to 25,000 tokens each, code, and 8
 addresses it worked out itself. A PDF comes whole, however long it is. The searches and pages
@@ -424,11 +429,13 @@ preview of how it forecasts on those, and suggest not testing on them at all.
    three MiniBench rounds (240 questions). At $0.70 a question, its cost on Opus 5.5, this
    forecaster adds about $119 and $168, so about $190 and $270 in all. At the limit the whole
    bot stops until the 1st, the panel included.
-2. `AGENT_MODE` to `blend:both`, the kind its trial ran. Until step 3 this changes no forecast,
+2. Its trial again on Opus 5.6, small: 10 closed questions in one run of the Test Bot (rule J;
+   Claude's proposal).
+3. `AGENT_MODE` to `blend:both`, the kind its trial ran. Until step 4 this changes no forecast,
    and every run's page says that no setup counts it.
-3. A pull request with a new setup in `setups.py` that says `agent=True`, and its row in
+4. A pull request with a new setup in `setups.py` that says `agent=True`, and its row in
    [JUDGING.md](JUDGING.md). From the first new question after the merge the bot posts the
-   average. Without step 2 the panel's forecast goes out alone, and every run's page says so.
+   average. Without step 3 the panel's forecast goes out alone, and every run's page says so.
    The setup's text should say that it holds in FutureEval and MiniBench while `AGENT_MODE` is
    on, because the Cup's runs show it too.
    Each later setup has to say `agent=True` as well, or `agent=False` to end the blend (a test
@@ -559,11 +566,13 @@ an older setup.
        never tournament questions. The run should go green, the run page should list the
        model under "On trial", and its spend should have a figure (litellm has to know
        the price).
-    3. **Is it better.** Not by re-forecasting resolved questions: a newer model's
-       training data runs later, so it may already know the answers. Use evidence
-       gathered before the questions resolved: Metaculus's own bots on the new model in
-       FutureEval, if it runs any; benchmarks scored on live questions, such as
-       ForecastBench; and the price against any gain.
+    3. **Is it better.** A newer model's training data runs later, so on a resolved
+       question it may already know the answer. Re-forecasting them counts only for ones
+       that opened after its training ended, with a check that it doesn't know what
+       happened (the Opus 5.6 entry below), and best with a test sealed before the
+       outcomes. Look too for evidence gathered before the questions resolved:
+       Metaculus's own bots on the new model in FutureEval, if it runs any; benchmarks
+       scored on live questions, such as ForecastBench; and the price against any gain.
     4. **Switch.** Change the id in `budget.py` (`OPUS`, `SONNET` or `HAIKU`, and
        `ANTHROPIC_IDS`; `main.py` reads them from there), run the offline checks and the
        Test Bot, and merge, ideally between MiniBench rounds so each round runs on one
@@ -805,16 +814,18 @@ The main architectural choices and the reasons behind them. Each links to where 
 
   — Rob's go-ahead of 2026-12-17 in chat ("Build it"), to the [December audit](https://claude.ai/artifact/7u8Ls1kiZH2fzkJPRWzjP2)'s plan: build it switched off, run it silently on about 20 questions, score the sealed test, and ask him again before its forecasts count. Built in [#36](https://github.com/robcam55/metaculus-bot/pull/36). Claude's choices, not otherwise ratified: closed questions for those 20 in place of live ones, the model and its effort, the prompt, the tools and every limit, what it is told, posting the panel's forecast alone after a failure or a refusal, the 25-minute and 10-minute cutoffs, the two tries, the test for going further, and the second switch (`agent=True`) in `setups.py`.
 
-- **Claude Opus 5.6 forecasts in place of Opus 5.5 (s8).** The panel's three Opus forecasts run on `claude-opus-5-6`, and so does the second forecaster, which is still off and has only been tried on Opus 5.5. The price is the same ($4 and $20 a million tokens), effort stays `high`, and nothing else changes.
-  - **Evidence.** On 2026-12-23 both models answered 152 of the bot's own resolved questions again (asked 2026-11-04 to 12-05), twice each, from the research report saved when each was asked, with no web access and each question's own date. Two Opus 5.6 forecasts scored 4.5 points a question above two of Opus 5.5 (standard error 1.4), and 2.5 above (0.7) once averaged with the live GPT and Gemini forecasts. The replayed Opus 5.5 scored the same as the live one (-0.2, 1.0), so the test itself adds nothing. Claude expects less live, about 1.5 points with the full panel (0 to 3): it is one stretch of questions, and the next point.
-  - **Why a backtest counted here.** The rule in the model-watch entry below is not to judge a new model on past questions, because it may know the outcomes: Opus 5.6's training data runs to October 2026. So that was checked. Asked about 30 dated facts from November 3 to December 10, twice, it got 4 of 60 right and Opus 5.5 got 5, which is guessing; about facts from July it got 19 of 30 and Opus 5.5 none. So it doesn't remember these outcomes, but it knows more recent background. Without any research it did better on multiple choice (+20, 6) and on the earliest questions (+12, 8), and that part of the gain may fade as the knowledge ages.
+- **Claude Opus 5.6 forecasts in place of Opus 5.5 (s8).** The panel's three Opus forecasts run on `claude-opus-5-6`, and so does the second forecaster, which is still off and has only been tried on Opus 5.5. The price is the same ($4 and $20 a million tokens) and effort stays `high`. One other change goes live with it: every prompt now says when the question opened, because some questions ask about what happens after that ([#40](https://github.com/robcam55/metaculus-bot/pull/40)).
+  - **Evidence.** On 2026-12-23 both models answered 152 of the bot's own resolved questions again (asked 2026-11-04 to 12-05), twice each, from the research report saved when each was asked, with no web access and each question's own date. Two Opus 5.6 forecasts scored 4.5 points a question above two of Opus 5.5 (standard error 1.4), and 2.5 above (0.7) once averaged with the live GPT and Gemini forecasts. The replayed Opus 5.5 scored the same as the live one (-0.2, 1.0), so the test itself adds nothing.
+  - **What that test was not.** The answers came from Claude Code sessions of about nine questions each, not from the bot's own calls. The panel in it had two Opus forecasts, not three. Nine of the 161 questions are left out, because the model's safeguards stopped one session.
+  - **What to expect.** Claude expects about 1.5 points a question live, with GPT and Gemini answering (0 to 3). That is a judgment, below what was measured, because it is one stretch of questions, and because of the next point. It overlaps with what the second forecaster should add, so the two don't add up.
+  - **Why a backtest counted here.** The rule in the model-watch entry below is not to judge a new model on past questions, because it may know the outcomes: Opus 5.6's training data runs to October 2026. These questions all opened after that, and it was checked. Asked about 30 dated news facts from November 3 to December 9, twice, it got 4 of 60 right and Opus 5.5 got 5, which is guessing; about facts from July it got 19 of 30 and Opus 5.5 none. So there is no sign that it remembers these outcomes, though the facts were general news, not the questions themselves. It does know more recent background. Without any research it did better on multiple choice (+20, 6) and on the earliest questions (+12, 8), and that part of the gain may fade as the knowledge ages.
   - **Still to come.** Opus 5.6 also answered 91 questions before any of them resolved. They are scored on 2026-12-27 and 2027-01-10 (JUDGING.md rule K).
   - **Tried in the same test and not used.** Maximum effort (+0.6, 1.2), a last Opus 5.6 call that reads all five answers and gives the forecast (+0.3, 0.5), and eleven percentiles in place of six (+0.6, 1.6).
-  - **If it refuses.** Opus 5.6's safeguards stop some biology and AI-research prompts that Opus 5.5 answers. If they stopped all three forecasts, the question would be lost, GPT's and Gemini's answers with it. So a refused forecast gets one try on Opus 5.5 with the same settings (`REFUSED_THEN` in `forecast_validation.py`), and the log says so. The comment still names Opus 5.6.
+  - **If it refuses.** Opus 5.6's safeguards stop some biology and AI-research prompts that Opus 5.5 answers. If they stopped two of the three forecasts, the question would be lost, GPT's and Gemini's answers with it. So a forecast it refuses is asked of Opus 5.5 with the same settings (`REFUSED_THEN` in `budget.py`). That forecast says so in its first line, and the run page shows a warning. Its "Model:" line still names Opus 5.6, the one that was asked, so the scorecard counts it there. A finished answer that follows a blank reply now counts too; it used to be thrown away.
   - **Access.** It needs an API account that allows 30-day data retention. Without that every call fails, while the key check, which uses Haiku, stays green. The Test Bot run on this branch that shows it answers: **not run yet. Link it here before merging.**
   - **Going back.** `BUDGET_TIER=sonnet-3` takes the bot off Opus at once, without a merge. To return to Opus 5.5, put its two ids back in `budget.py` and in the tests that name them, with a setup of its own.
 
-  — Claude's proposal of 2026-12-23, in the review Rob asked for that day in chat ("Now that Opus 5.6 is out, I want to make sure that we are using the most cutting-edge methods to beat the field and make our predictions as accurate as possible"). **Rob's go-ahead for the switch: not given yet. Add his words and the date here before merging.**
+  — Claude's proposal of 2026-12-23, in the review Rob asked for that day in chat ("Now that Opus 5.6 is out, I want to make sure that we are using the most cutting-edge methods to beat the field and make our predictions as accurate as possible"). **Rob's go-ahead for the switch: not given yet. Add his words and the date here before merging.** Claude's choices, not otherwise ratified: asking Opus 5.5 after a refusal, moving the second forecaster along, telling every prompt the opening date, one members table for each version of Opus, the 1.5 points (0 to 3), and rules J and K as changed that day.
 - **Claude Sonnet 5.6 does the research in place of Sonnet 5.5 (s9).** The panel's web research call runs on `claude-sonnet-5-6`, with the same price ($2 and $10 a million tokens), brief, tools and limits. The cheaper budget tiers and the Cup, which forecast on the same id, move with it.
   - **Evidence.** On 2026-12-23 both models researched the same 24 closed questions, on the bot's brief and its limits of five searches and two pages, in Claude Code. Two graders, who weren't told which report was whose, marked each question's deciding facts. 61% of them were in Sonnet 5.6's reports with a current value, and 53% in Sonnet 5.5's (8 points apart, standard error 6). The rule written beforehand asked only that the new model not be clearly worse. So this shows no loss and doesn't prove a gain. Claude expects about +0.5 points a question (-0.5 to +2).
   - **Effort is now set.** Sonnet 5.5 thinks at `high` when nothing is sent, Sonnet 5.6 at `medium`. So the call sends `high` (`RESEARCH_EFFORT`), with the forecasts' room of 32,000 tokens and 8 minutes. On Metaculus's credits no effort is sent, and it would run at `medium`.
@@ -823,8 +834,8 @@ The main architectural choices and the reasons behind them. Each links to where 
   - **What it leaves open.** Agents with the second forecaster's instructions had 90% of the same facts. The judges who listed the facts had read those answers, which flatters them, but on the first fact each judge named it was still 98% against 69% for Sonnet 5.5. One call with two pages misses what sits in a data service: weather models, daily tables, betting lines.
   - **Going back.** Put Sonnet 5.5's two ids back in `budget.py` and in the tests that name them, with a setup of its own.
 
-  — Claude's proposal of 2026-12-23, in the same review as the Opus 5.6 entry. **Rob's go-ahead: not given yet. Add his words and the date here before merging.**
-- **New Claude models flagged daily, never switched to automatically (`model_watch.py`).** Rob asked on 2026-10-28 to evaluate each new Claude release so the bot doesn't fall behind, by auto-update or at least a notice. A notice was chosen over an automatic switch for four reasons. Anthropic's model ids are fixed versions with no "latest" alias. Haiku 5.5 and Sonnet 5.5 each rejected a setting the bot sent, which would have failed every question until fixed. A new tier can cost far more (Fable 5.1 is 2.5 times Opus 5.5). And litellm must know a new model's price before the spend figures work. The check lists models through Anthropic's Models API, which costs nothing, and opens one issue per model released after 2026-10-28. The Test Bot's trial inputs let a new model be tried on bot-testing-area questions, which the rules allow, before a switch. Quality isn't judged by backtests, because a newer model may have seen the outcomes in training. In [#13](https://github.com/robcam55/metaculus-bot/pull/13).
+  — Claude's proposal of 2026-12-23, in the same review as the Opus 5.6 entry. **Rob's go-ahead: not given yet. Add his words and the date here before merging.** Claude's choices, not otherwise ratified: the test and its rule, keeping the effort at `high`, the longer time limit, moving the cheaper tiers and the Cup along, the +0.5 points, and JUDGING.md rule L.
+- **New Claude models flagged daily, never switched to automatically (`model_watch.py`).** Rob asked on 2026-10-28 to evaluate each new Claude release so the bot doesn't fall behind, by auto-update or at least a notice. A notice was chosen over an automatic switch for four reasons. Anthropic's model ids are fixed versions with no "latest" alias. Haiku 5.5 and Sonnet 5.5 each rejected a setting the bot sent, which would have failed every question until fixed. A new tier can cost far more (Fable 5.1 is 2.5 times Opus 5.5). And litellm must know a new model's price before the spend figures work. The check lists models through Anthropic's Models API, which costs nothing, and opens one issue per model released after 2026-10-28. The Test Bot's trial inputs let a new model be tried on bot-testing-area questions, which the rules allow, before a switch. Quality isn't judged by backtests, because a newer model may have seen the outcomes in training. Since 2026-12-23 there is one exception, for questions that opened after its training ended, with a check of what it knows (the Opus 5.6 entry above; Claude's proposal). In [#13](https://github.com/robcam55/metaculus-bot/pull/13).
 
   — Claude's 2026-10-28 health review; Rob's go-ahead that day, built in [#13](https://github.com/robcam55/metaculus-bot/pull/13).
 

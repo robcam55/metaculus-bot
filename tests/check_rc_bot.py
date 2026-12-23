@@ -1720,6 +1720,7 @@ def check_model_watch() -> None:
 
     in_use = [
         model("claude-opus-5-6", "2026-12-21"),  # in use, so not news, though later than the review
+        model("claude-opus-5-5", "2026-09-22"),  # answers what Opus 5.6 refuses
         model("claude-sonnet-5-6", "2026-12-21"),
         model("claude-haiku-5-5", "2026-10-14"),
         model("claude-fable-5-1", "2026-10-02"),
@@ -1733,7 +1734,7 @@ def check_model_watch() -> None:
             # nothing released since the review: no issue
             pages[:] = [{"data": in_use, "has_more": False, "last_id": "claude-opus-4-8"}]
             lines = model_watch.check()
-            assert lines == ["Claude models: nothing new since 2026-10-28 (5 listed)."], lines
+            assert lines == ["Claude models: nothing new since 2026-10-28 (6 listed)."], lines
             assert raised == [] and asked == [{"limit": 1000}], (raised, asked)
             # a new Opus on the second page, and a new line: one issue each, by role
             asked.clear()
@@ -1764,6 +1765,12 @@ def check_model_watch() -> None:
             assert [t for t, _, _ in raised] == ["Claude model no longer offered: claude-haiku-5-5"]
             assert "parsing" in raised[0][1] and "fails" in raised[0][1], raised
             assert lines == ["Claude models: `anthropic/claude-haiku-5-5` is no longer listed; opened an issue."], lines
+            # so does the older Opus, which answers what the newer one refuses
+            asked.clear()
+            raised.clear()
+            pages[:] = [{"data": [m for m in in_use if m["id"] != "claude-opus-5-5"]}]
+            assert model_watch.check() == ["Claude models: `anthropic/claude-opus-5-5` is no longer listed; opened an issue."]
+            assert "the forecasts that claude-opus-5-6 refuses" in raised[0][1], raised
             # an empty or failed list is never read as every model gone
             raised.clear()
             asked.clear()
@@ -2412,15 +2419,20 @@ def check_scorecard() -> None:
     assert "no questions in common" in "\n".join(scorecard.members([
         {**q1, **run([tagged(60.0, opus)])}, {**q2, **run([tagged(20.0, gpt)])}]))  # fmt: skip
     # when the panel's Opus changes, each version gets a table of its own: an outside model is
-    # judged against the Opus it forecast beside, and untagged questions stay with the older one
+    # judged against the Opus it forecast beside. Questions with no Opus named stand apart
     older = "anthropic/claude-opus-5-5"
     q3 = {**binary(0.7, "yes", 4.0), **run([tagged(50.0, older), tagged(50.0, older), tagged(80.0, gpt)])}  # fmt: skip
-    text = "\n".join(scorecard.members([q3, old, q1, q2]))
+    cup = {**binary(0.6, "yes", 1.0), **run([tagged(60.0, "anthropic/claude-sonnet-5-5"), tagged(70.0, gpt)])}  # fmt: skip
+    assert "no named Opus" not in "\n".join(scorecard.members([q3, q1, q2]))
+    text = "\n".join(scorecard.members([q3, old, q1, cup, q2]))
     first, second = text.split("**Questions anthropic/claude-opus-5.6 forecast**")
+    second, rest = second.split("**Questions with no named Opus forecast**")
     assert first.startswith("**Questions anthropic/claude-opus-5.5 forecast**"), text
     assert f"| openai/gpt-6.1-sol − anthropic/claude-opus-5.5 | 1 | {scorecard._mean_se([100 * ln(0.8) - 100 * ln(0.5)])} |" in first, text  # fmt: skip
     assert f"| openai/gpt-6.1-sol − anthropic/claude-opus-5.6 | 2 | {scorecard._mean_se(diffs[:2])} |" in second, text
-    assert "Aggregate − average member, one model's forecasts | 1 |" in first and "one model's forecasts" not in second, text
+    assert "Aggregate − average member, one model's forecasts | 1 |" in rest, text
+    assert "one model's forecasts" not in first + second and "claude-opus" not in rest, text
+    assert "| openai/gpt-6.1-sol − anthropic/claude-sonnet-5.5 | 1 |" in rest and "sonnet" not in first + second, text
     assert "claude-opus-5.6" not in first and "claude-opus-5.5" not in second, text
     # a later run's forecast (the Cup, the Test Bot) isn't scored against an earlier run's
     # members; the members still count for the models
@@ -3884,6 +3896,7 @@ def timed_question(kind: str = "binary", closes_in: timedelta | None = timedelta
         resolution_criteria="Resolves Yes if it happens.",
         fine_print="",
         background_info="The resolution source is the agency's monthly bulletin.",
+        open_time=datetime(2026, 10, 3, 23, 0, tzinfo=timezone.utc),
         close_time=NOW + closes_in if closes_in is not None else None,
         scheduled_resolution_time=datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc),
     )
@@ -3905,12 +3918,12 @@ def timed_question(kind: str = "binary", closes_in: timedelta | None = timedelta
 
 
 def check_prompts() -> None:
-    """Today's date and the question's close and resolution times reach the researcher
-    and every forecast prompt; the researcher also gets the question's background."""
+    """Today's date and the question's opening, close and resolution times reach the
+    researcher and every forecast prompt; the researcher also gets the question's background."""
     q = timed_question()
     now = datetime(2026, 10, 4, 13, 5, tzinfo=timezone.utc)
     line = main.timeline(q, now)
-    assert line.startswith("Today is 2026-10-04 (13:05 UTC)."), line
+    assert line.startswith("Today is 2026-10-04 (13:05 UTC). This question opened 2026-10-03 23:00 UTC."), line
     assert f"closes {(NOW + timedelta(hours=2)).strftime('%Y-%m-%d %H:%M')} UTC." in line, line
     assert line.endswith("It is scheduled to resolve 2026-12-31 23:59 UTC."), line
     bare = BinaryQuestion(question_text="Q?")
@@ -3926,6 +3939,7 @@ def check_prompts() -> None:
     research_prompt = bot._research_prompt(q)
     for expected in (
         f"Today is {today}",
+        "This question opened 2026-10-03 23:00 UTC.",
         "scheduled to resolve 2026-12-31 23:59 UTC",
         "The resolution source is the agency's monthly bulletin.",
         "Resolves Yes if it happens.",
@@ -3961,6 +3975,7 @@ def check_prompts() -> None:
     assert sorted(prompts) == ["binary", "date", "mc", "numeric"], prompts
     for kind, prompt in prompts.items():
         assert f"Today is {today}" in prompt, (kind, prompt)
+        assert "This question opened 2026-10-03 23:00 UTC." in prompt, (kind, prompt)
         assert "scheduled to resolve 2026-12-31 23:59 UTC" in prompt, (kind, prompt)
         assert "Forecasting on this question closes" in prompt, (kind, prompt)
     # yes/no: restate the criteria, trajectory, soft clock, price thresholds, markets, and a

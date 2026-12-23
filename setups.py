@@ -54,7 +54,11 @@ SETUPS = (
         None,
         "number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted",
     ),
-    Setup("s8", None, "Claude Opus 5.6 in place of Opus 5.5 for the panel's Opus forecasts"),
+    Setup(
+        "s8",
+        None,
+        "Claude Opus 5.6 in place of Opus 5.5 for the panel's Opus forecasts; every prompt says when the question opened",
+    ),
     Setup("s9", None, "Claude Sonnet 5.6 in place of Sonnet 5.5 for research, at high effort"),
 )
 
