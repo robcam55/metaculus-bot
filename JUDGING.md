@@ -40,7 +40,7 @@ from the dated list in `setups.py`. From s6 on, each forecast's summary names it
 | s5 | 2026-11-09 00:10 | Empty web research waits once for the next run ([#20](https://github.com/robcam55/metaculus-bot/pull/20)) |
 | s6 | 2026-12-13 04:13 | Outcome checks, validated answers and the split research trial ([#33](https://github.com/robcam55/metaculus-bot/pull/33)) |
 | s7 | 2026-12-17 16:19 | Number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted ([#35](https://github.com/robcam55/metaculus-bot/pull/35)) |
-| s8 | not merged yet | Claude Opus 5.6 in place of Opus 5.5 for the panel's Opus forecasts, and every prompt says when the question opened (README, the Opus 5.6 entry) |
+| s8 | 2026-12-23 19:10 | Claude Opus 5.6 in place of Opus 5.5 for the panel's Opus forecasts, and every prompt says when the question opened ([#40](https://github.com/robcam55/metaculus-bot/pull/40), [#41](https://github.com/robcam55/metaculus-bot/pull/41)). From the same hour GPT-6.2 Sol answers in place of GPT-6.1 Sol (`EXTRA_FORECASTERS`) |
 
 ## Rules for every change
 
@@ -177,11 +177,14 @@ rules say what to tell him.
   forecasts count, repeat it small: 10 closed questions in one run, the same way. Recommend going
   on if at least 9 are answered, none runs past its limit and the average is at most $1.25 a
   question. (Added on 2026-12-23, before it had answered anything on Opus 5.6.)
+  **Result, 2026-12-23 ([run](https://github.com/robcam55/metaculus-bot/actions/runs/51407309451)):
+  10 of 10 answered, none past its limit (the slowest took 47 seconds), $0.74 each. By this
+  rule: recommend going on.**
 - What it costs is for Rob to weigh, so give it to him by the month: the trial's average times
   170 questions, or 240 in a month with three MiniBench rounds, on top of the $70 or $99 the
   other Claude calls cost. If the average is above $1.25 a question, show him smaller limits and
-  their cost beside it. At the trial's $0.70 that is about $119 or $168 more, so about $190 or
-  $270 in all.
+  their cost beside it. At the repeat's $0.74 that is about $125 or $177 more, so about $195 or
+  $275 in all.
 - The sealed test of 2026-12-17: 72 questions answered by the audit's own agents, on Opus 5.5,
   before any of them resolved (`forward/PROTOCOL.md` in the December audit's folder on Rob's
   PC). Recommend against the blend only if the even average scores clearly worse than what the
@@ -207,8 +210,8 @@ rules say what to tell him.
   B's row for s2 on and out of D's rows for the posted aggregate, and C and the rest of D read the
   panel's own forecasts. The row of the blend's own setup has them.
 
-**K. Opus 5.6 (s8).** Claude's proposal of 2026-12-23, written before any s8 forecast; Rob
-hasn't ratified it. A replay of 152 past questions put two Opus 5.6 forecasts 4.5 points a
+**K. Opus 5.6 (s8).** Claude's proposal of 2026-12-23, written before any s8 forecast. Rob's yes
+to the switch that day ("Test, then merge") took it in, on Claude's reading. A replay of 152 past questions put two Opus 5.6 forecasts 4.5 points a
 question above two of Opus 5.5 (standard error 1.4), and the panel 2.5 higher (0.7). Claude
 expects about 1.5 live (README, the Opus 5.6 entry). The by-setup row can't confirm a gain of
 that size, which would take thousands of questions, more than a season has, so it doesn't decide
@@ -232,6 +235,9 @@ this. A test sealed before the outcomes checks the gain, and the rest watches wh
   questions under s7). If the first 30 questions average over half as much again, tell Rob, with
   the monthly figure. The panel's total won't do: GPT and Gemini were silent under s7, and cost
   about $0.15 a question when they answer.
+- An exception to rule 4. Opus 5.6 and GPT-6.2 Sol are both changes of members, made in one week
+  on Rob's yes. The by-setup row can't tell them apart. The "Marginal contribution by model"
+  table can, because it compares members on the same questions.
 - Rows that change meaning. The scorecard prints rule D's table once for each version of Opus, so
   the pairs start again at s8. The rows "from s4 on" and "from s2 on" in rules A to C take s8 in,
   and rule I's counts run on through it: s8 changes neither the curves nor how research runs,
