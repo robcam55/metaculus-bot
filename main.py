@@ -167,7 +167,7 @@ FALL_2026_METACULUS_CUP_ID = 33108  # https://www.metaculus.com/tournament/metac
 MAX_QUESTIONS_PER_RUN = 25
 
 # litellm caps an Anthropic reply at 4,096 tokens unless told otherwise, and Opus 5.6,
-# Sonnet 5.5 and Haiku 5.5 think on every request, inside that cap. OpenRouter sets its own.
+# Sonnet 5.6 and Haiku 5.5 think on every request, inside that cap. OpenRouter sets its own.
 ANTHROPIC_MAX_TOKENS = 16000
 # The forecasters on Rob's key think at "high" effort (FORECASTER_EFFORT), so they get
 # more room: a reply that spends the whole cap thinking comes back empty and is retried
@@ -178,6 +178,9 @@ ANTHROPIC_FORECAST_MAX_TOKENS = 32000
 # The forecasts are about $0.05 of a question's $0.60. litellm 1.80.10 passes Anthropic's
 # output_config through (and accepts only low, medium and high); its reasoning_effort would
 # send a thinking budget, which Opus 5.6 rejects.
+# Research on Rob's key thinks at "high" too. Sonnet 5.5 did so when no effort was sent;
+# Sonnet 5.6 would drop to "medium" without a word
+RESEARCH_EFFORT = "high"
 FORECASTER_EFFORTS = ("low", "medium", "high")
 DEFAULT_FORECASTER_EFFORT = "high"
 # The models on each route, from budget.py: the newest Sonnet and Haiku (2026-10), with
@@ -193,7 +196,7 @@ ANTHROPIC_PARSER_MAX_TOKENS = 8000
 _OLDER_HAIKU = re.compile(r"haiku-[34]")
 # Anthropic's own web search and fetch for the search-backed model on Rob's key, passed as
 # tools because litellm's web_search_options always sends the older web_search_20250305.
-# Both are called directly: Sonnet 5.5 otherwise calls these versions from inside code
+# Both are called directly: Sonnet 5.6 otherwise calls these versions from inside code
 # execution (dynamic filtering), and from 10-31 to 11-03 that lost most of what was paid
 # for. In 46 of 71 reports searches were billed and came back, yet none reached the reply:
 # its scripts crashed or hit the limit first (README, Why). Direct results all enter the
@@ -663,6 +666,7 @@ def tool_rules(tools: list[dict]) -> str | None:
         allowance=(
             f"You have {allowance} and {pages} for this question, and no more."
             " A fetch that fails still counts, and metaculus.com can't be fetched."
+            " Your only tools are web_search and web_fetch."
         ),
         first="open it first: fetch its link, or spend one search finding it.",
         counted="search and fetch",
@@ -691,7 +695,7 @@ class CitedSearchLlm(GeneralLlm):
 
 
 class AnthropicSearchLlm(GeneralLlm):
-    """Sonnet 5.5 with Anthropic's web search, on Rob's own key. Five things GeneralLlm
+    """Sonnet 5.6 with Anthropic's web search, on Rob's own key. Five things GeneralLlm
     doesn't do on this route:
     - Keep the sources. litellm 1.80.10 keeps Anthropic's citations in the message's
       provider_specific_fields, which GeneralLlm never reads, so until 2026-10-28 the
@@ -938,7 +942,7 @@ def build_llms(
     """The bot's models on one route. A pacing tier picks the forecaster on either route:
     on Metaculus's OpenRouter credits (Opus 5.6 without one), and on Rob's own Anthropic
     key once the credits run out. Without a tier (the Metaculus Cup) a personal key runs
-    Sonnet 5.5, or FORECASTER_MODEL. Haiku 5.5 parses on both; PARSER_MODEL overrides it."""
+    Sonnet 5.6, or FORECASTER_MODEL. Haiku 5.5 parses on both; PARSER_MODEL overrides it."""
     defaults = dict(ForecastBot._llm_config_defaults())
     if route is None:
         defaults["researcher_2"] = None
@@ -964,7 +968,7 @@ def build_llms(
             thinking["output_config"] = {"effort": effort}
     defaults["default"] = GeneralLlm(
         model=forecaster,
-        # Opus 5.6, Sonnet 5.5 and Haiku 5.5 reject sampling parameters: send none
+        # Opus 5.6, Sonnet 5.6 and Haiku 5.5 reject sampling parameters: send none
         temperature=None,
         # more thinking takes longer: up to 8 minutes on Anthropic's API, not streamed.
         # Kept short of 10 so a dropped connection and its one retry stay well inside the
@@ -992,9 +996,9 @@ def build_llms(
     # Two independent research sources: AskNews (free for tournament bots) and a
     # search-backed model. Either may be missing; research then uses what exists.
     # Metaculus's OpenRouter credits cover only OpenAI, Anthropic and Google models,
-    # so the searcher there is Sonnet 5.5 with ":online" (the provider's own web
+    # so the searcher there is Sonnet 5.6 with ":online" (the provider's own web
     # search; OpenRouter's Exa fallback is not covered). A personal-key run never
-    # touches the OpenRouter key: there Sonnet 5.5 calls Anthropic's web search tool itself.
+    # touches the OpenRouter key: there Sonnet 5.6 calls Anthropic's web search tool itself.
     search_llm: GeneralLlm | None = None
     if os.getenv("PERPLEXITY_API_KEY"):
         search_llm = CitedSearchLlm(model="perplexity/sonar-pro", temperature=0.1)
@@ -1008,10 +1012,13 @@ def build_llms(
             allowed_tries=2,
         )
     else:
+        researcher = trial_model("researcher") or SONNET_MODEL["anthropic"]
+        if not _OLDER_HAIKU.search(researcher):  # Haiku 4.5 takes no effort
+            room = {"max_tokens": ANTHROPIC_FORECAST_MAX_TOKENS, "output_config": {"effort": RESEARCH_EFFORT}}
         search_llm = AnthropicSearchLlm(
-            model=trial_model("researcher") or SONNET_MODEL["anthropic"],
+            model=researcher,
             temperature=None,
-            timeout=300,
+            timeout=480,
             allowed_tries=2,
             tools=anthropic_research_tools(),
             **room,
@@ -1039,13 +1046,13 @@ class RcForecastBot(ForecastBot):
     Metaculus's template bot. Changes from the template:
     - Claude models, paid by Metaculus's donated credits (OPENROUTER_API_KEY) before a
       personal key (ANTHROPIC_API_KEY). On the donated credits, budget.py paces spending:
-      each run reads the key's balance and picks Opus 5.6 or Sonnet 5.5 and the number of
+      each run reads the key's balance and picks Opus 5.6 or Sonnet 5.6 and the number of
       predictions per tournament, MiniBench never below FutureEval. Rob's own key runs
       the same tiers once the credits can't pay, or with no OpenRouter key; only the
-      Metaculus Cup's runs Sonnet 5.5 unpaced. Haiku 5.5 parses; PARSER_MODEL overrides it.
+      Metaculus Cup's runs Sonnet 5.6 unpaced. Haiku 5.5 parses; PARSER_MODEL overrides it.
     - Two independent research sources per report: AskNews news search (one latest-news
       call by default, to stay inside the free tier; ASKNEWS_STRATEGY and ASKNEWS_ARTICLES
-      change it) and a search-backed model (Sonnet 5.5 with ":online" through OpenRouter, or
+      change it) and a search-backed model (Sonnet 5.6 with ":online" through OpenRouter, or
       Perplexity with its own key). A single search's luck was the largest source of
       night-to-night noise in rc_trader's own forecasts. When every source fails, the
       question waits for the next run unless it closes first; each run's page on GitHub
@@ -2760,7 +2767,7 @@ def main() -> None:
     elif route == "anthropic" and run_mode != "metaculus_cup":
         # No OpenRouter key at all (say Metaculus's is removed now that it's spent): Rob's
         # key pays as it does after the credits, at the pinned tier, with its key check
-        # and BUDGET_TIER=pause, rather than the Metaculus Cup's unpaced Sonnet 5.5 x 5
+        # and BUDGET_TIER=pause, rather than the Metaculus Cup's unpaced Sonnet 5.6 x 5
         own_key = OwnKey()
         meter = budget.OwnKeyMeter(None)
         plan = budget.own_key_plan(budget.pinned_tier(), "no OpenRouter key")

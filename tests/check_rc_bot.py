@@ -152,7 +152,7 @@ def fixed_anthropic_prices():
     rows = {
         "claude-opus-5-6": (4e-06, 2e-05, 2e-07, 5e-06),
         "claude-sonnet-5": (2e-06, 1e-05, 2e-07, 2.5e-06),
-        "claude-sonnet-5-5": (2e-06, 1e-05, 2e-07, 2.5e-06),
+        "claude-sonnet-5-6": (2e-06, 1e-05, 2e-07, 2.5e-06),
         "claude-haiku-4-5": (1e-06, 5e-06, 1e-07, 1.25e-06),
         "claude-haiku-5-5": (1e-07, 5e-07, 1e-08, 1.25e-07),
     }  # fmt: skip
@@ -180,7 +180,7 @@ def model_of(llm) -> str:
 def check_routing() -> None:
     with env(ANTHROPIC_API_KEY="x"):
         d = main.RcForecastBot._llm_config_defaults()
-        assert model_of(d["default"]) == "anthropic/claude-sonnet-5-5", d["default"]
+        assert model_of(d["default"]) == "anthropic/claude-sonnet-5-6", d["default"]
         assert d["default"].litellm_kwargs["temperature"] is None
         # litellm's 4,096-token default for Anthropic would leave no room to think, and
         # the forecasters think at high effort, so they get the larger cap and timeout
@@ -195,7 +195,7 @@ def check_routing() -> None:
         assert d["parser"].litellm_kwargs["max_tokens"] == main.ANTHROPIC_PARSER_MAX_TOKENS
         assert d["summarizer"] is d["parser"]
         # no AskNews: Sonnet 5.5 with Anthropic's own web search and fetch is the one source
-        assert main.source_name(d["researcher"]) == "anthropic/claude-sonnet-5-5 + web search and fetch"
+        assert main.source_name(d["researcher"]) == "anthropic/claude-sonnet-5-6 + web search and fetch"
         assert isinstance(d["researcher"], main.AnthropicSearchLlm), d["researcher"]
         # the direct tools, passed as tools: web_search_options would send the older
         # web_search_20250305
@@ -216,13 +216,13 @@ def check_routing() -> None:
         # highest setting RESEARCH_TOOLS allows
         assert main.MAX_RESEARCH_SEARCHES + main.ANTHROPIC_FETCH_TOOL["max_uses"] <= 8
         assert "web_search_options" not in d["researcher"].litellm_kwargs
-        assert d["researcher"].litellm_kwargs["max_tokens"] == main.ANTHROPIC_MAX_TOKENS
+        assert d["researcher"].litellm_kwargs["max_tokens"] == main.ANTHROPIC_FORECAST_MAX_TOKENS
         assert d["researcher_2"] is None
     # RESEARCH_WEB_FETCH=false: search only, without a code change
     with env(ANTHROPIC_API_KEY="x", RESEARCH_WEB_FETCH="false"):
         d = main.build_llms("anthropic")
         assert d["researcher"].litellm_kwargs["tools"] == [main.ANTHROPIC_SEARCH_TOOL]
-        assert main.source_name(d["researcher"]) == "anthropic/claude-sonnet-5-5 + web search"
+        assert main.source_name(d["researcher"]) == "anthropic/claude-sonnet-5-6 + web search"
 
     with env(OPENROUTER_API_KEY="x", ASKNEWS_CLIENT_ID="x", ASKNEWS_SECRET="y"):
         d = main.RcForecastBot._llm_config_defaults()
@@ -234,7 +234,7 @@ def check_routing() -> None:
         assert d["researcher"] == main.ASKNEWS_RESEARCHER == "asknews"
         assert main.source_name(d["researcher"]) == "asknews/latest"  # the default strategy
         # Metaculus's OpenRouter credits cover Anthropic but not Perplexity
-        assert model_of(d["researcher_2"]) == "openrouter/anthropic/claude-sonnet-5.5:online"
+        assert model_of(d["researcher_2"]) == "openrouter/anthropic/claude-sonnet-5.6:online"
         assert d["researcher_2"].litellm_kwargs["temperature"] is None
 
     with env(ANTHROPIC_API_KEY="x", PERPLEXITY_API_KEY="x", FORECASTER_MODEL="anthropic/claude-opus-5"):
@@ -243,7 +243,7 @@ def check_routing() -> None:
         assert model_of(d["researcher"]) == "perplexity/sonar-pro"
         assert d["researcher_2"] is None
 
-    with env(ANTHROPIC_API_KEY="x", PARSER_MODEL="anthropic/claude-sonnet-5-5"):
+    with env(ANTHROPIC_API_KEY="x", PARSER_MODEL="anthropic/claude-sonnet-5-6"):
         d = main.RcForecastBot._llm_config_defaults()
         # a model that rejects sampling parameters gets none
         assert d["parser"].litellm_kwargs["temperature"] is None
@@ -266,10 +266,10 @@ def check_routing() -> None:
         # the personal route (Metaculus Cup, and Rob's key once the credits run out) never
         # touches the OpenRouter key: its searcher calls Anthropic's web search itself
         d = main.build_llms("anthropic")
-        assert model_of(d["default"]) == "anthropic/claude-sonnet-5-5"
+        assert model_of(d["default"]) == "anthropic/claude-sonnet-5-6"
         assert model_of(d["parser"]) == "anthropic/claude-haiku-5-5"
         assert d["researcher"] == main.ASKNEWS_RESEARCHER
-        assert main.source_name(d["researcher_2"]) == "anthropic/claude-sonnet-5-5 + web search and fetch"
+        assert main.source_name(d["researcher_2"]) == "anthropic/claude-sonnet-5-6 + web search and fetch"
         # the OpenRouter route sends no reply cap and no search tool (:online searches)
         d = main.build_llms("openrouter")
         assert "max_tokens" not in d["default"].litellm_kwargs
@@ -279,7 +279,7 @@ def check_routing() -> None:
     # a pacing tier picks the forecaster on the donated credits
     with env(OPENROUTER_API_KEY="x", FORECASTER_MODEL="openrouter/some/other-model"):
         d = main.build_llms("openrouter", budget.TIERS["sonnet-3"])
-        assert model_of(d["default"]) == "openrouter/anthropic/claude-sonnet-5.5"
+        assert model_of(d["default"]) == "openrouter/anthropic/claude-sonnet-5.6"
         # FORECASTER_MODEL applies to a personal key only
         assert model_of(main.build_llms("openrouter")["default"]) == budget.OPUS
 
@@ -290,7 +290,7 @@ def check_routing() -> None:
         assert d["default"].litellm_kwargs["max_tokens"] == main.ANTHROPIC_FORECAST_MAX_TOKENS
         assert d["default"].litellm_kwargs["output_config"] == {"effort": "high"}
         d = main.build_llms("anthropic", budget.TIERS["sonnet-1"])
-        assert model_of(d["default"]) == "anthropic/claude-sonnet-5-5"
+        assert model_of(d["default"]) == "anthropic/claude-sonnet-5-6"
     assert budget.on_route(budget.OPUS, "openrouter") == budget.OPUS
 
     # the Test Bot's trial models replace the bot's own in their role, tier or not
@@ -333,7 +333,11 @@ def check_routing() -> None:
         assert "output_config" not in d["default"].litellm_kwargs  # Haiku 4.5
         # the parser keeps its own low effort, whatever FORECASTER_EFFORT says
         assert d["parser"].litellm_kwargs["output_config"] == {"effort": "low"}
-        assert "output_config" not in d["researcher"].litellm_kwargs  # the searcher
+        # so does the searcher: sent nothing, Sonnet 5.6 would think at "medium"
+        assert d["researcher"].litellm_kwargs["output_config"] == {"effort": "high"}
+    with env(ANTHROPIC_API_KEY="x", TRIAL_RESEARCHER_MODEL="anthropic/claude-haiku-4-5"):
+        older = main.build_llms("anthropic")["researcher"].litellm_kwargs  # Haiku 4.5 takes no effort
+        assert "output_config" not in older and older["max_tokens"] == main.ANTHROPIC_MAX_TOKENS, older
     print("routing: ok")
 
 
@@ -539,7 +543,7 @@ def run_main(
                 main.spend.record_response("fake-model", FakeResponse(cost=cost_each))
             if own_research:
                 with main.spend.tagged(question=main.question_key(q), part="research: anthropic/x"):
-                    main.spend.record_response("anthropic/claude-sonnet-5-5", FakeResponse(cost=0.01))
+                    main.spend.record_response("anthropic/claude-sonnet-5-6", FakeResponse(cost=0.01))
             # one search per question, through the bot, as run_research records it
             failed = q.page_url in deferred_urls
             bot.research_health.record("fake-search", "RuntimeError" if failed else None)
@@ -636,7 +640,7 @@ def check_run_loop() -> None:
     # the run page says what each tournament had and which research sources are set up
     assert "- FutureEval (`33121`): 3 open, 2 not yet forecast, 2 taken this run." in summary
     assert "- MiniBench (`minibench`): 2 open, 2 not yet forecast, 2 taken this run." in summary
-    assert "- Research sources: openrouter/anthropic/claude-sonnet-5.5:online." in summary, summary
+    assert "- Research sources: openrouter/anthropic/claude-sonnet-5.6:online." in summary, summary
     # both passes' searches reach the run page: one tally shared across the run
     assert "| fake-search | 4 | 4 | 0 |" in summary, summary
     # and each pass's spend by question and part of the work, with where the figures came from
@@ -659,7 +663,7 @@ def check_run_loop() -> None:
     assert "- MiniBench (`minibench`): 1 open, 0 not yet forecast, 0 taken this run." in summary
     assert (
         "- Research sources: asknews/latest+archive,"
-        " openrouter/anthropic/claude-sonnet-5.5:online." in summary
+        " openrouter/anthropic/claude-sonnet-5.6:online." in summary
     ), summary
     assert "| Research source |" not in summary  # no searches, no table
 
@@ -793,7 +797,7 @@ def check_run_loop() -> None:
     assert exited is None and reads == 0, (exited, reads)
     assert "OpenRouter credits" not in summary, summary
     assert "- Metaculus Cup (`33108`): 1 open, 1 taken this run (re-forecast)." in summary
-    assert calls == [("anthropic/claude-sonnet-5-5", 5, ["7"], False)], calls
+    assert calls == [("anthropic/claude-sonnet-5-6", 5, ["7"], False)], calls
 
     # a mistyped AskNews setting stops the run before anything is read or spent
     for bad in ({"ASKNEWS_STRATEGY": "archives"}, {"ASKNEWS_ARTICLES": "eight"}):
@@ -826,7 +830,7 @@ def check_own_key() -> None:
     assert "Metaculus's credits: $1.50 left. Spent on your key this run: $0.75." in summary
     assert "(Metaculus's credits are under the $2 floor)" in summary, summary
     assert "| FutureEval | opus-3 | 2 | 0 | $0.50 | $0.25 |" in summary, summary
-    assert "- Research sources: anthropic/claude-sonnet-5-5 + web search and fetch." in summary, summary
+    assert "- Research sources: anthropic/claude-sonnet-5-6 + web search and fetch." in summary, summary
     assert LAST["alerts"] == ["Metaculus's credits ran out (of the $100 limit)"], LAST
     assert "- Opened an issue to tell Rob about the credits." in summary, summary
 
@@ -1716,7 +1720,7 @@ def check_model_watch() -> None:
 
     in_use = [
         model("claude-opus-5-6", "2026-12-21"),  # in use, so not news, though later than the review
-        model("claude-sonnet-5-5", "2026-09-30"),
+        model("claude-sonnet-5-6", "2026-12-21"),
         model("claude-haiku-5-5", "2026-10-14"),
         model("claude-fable-5-1", "2026-10-02"),
         model("claude-opus-4-8", "1970-01-01"),  # an unknown release date reads as the epoch
@@ -2888,7 +2892,7 @@ def anthropic_search_reply(stop_reason: str = "end_turn") -> dict:
     """A web-search reply as Anthropic's API sends it: narration, a search, cited text."""
     url = "https://www.reuters.com/world/example-2026-10-27/"
     return {
-        "id": "msg_fake", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
+        "id": "msg_fake", "type": "message", "role": "assistant", "model": "claude-sonnet-5-6",
         "content": [
             {"type": "text", "text": "I'll search for this."},
             {"type": "server_tool_use", "id": "s1", "name": "web_search", "input": {"query": "q"}},
@@ -3523,7 +3527,8 @@ def check_tool_rules() -> None:
         assert system["role"] == "system", system
         assert system["content"] == (
             "You have 5 web searches and 2 page fetches for this question, and no more. A fetch"
-            " that fails still counts, and metaculus.com can't be fetched. Make one call at a time"
+            " that fails still counts, and metaculus.com can't be fetched. Your only tools are web_search"
+            " and web_fetch. Make one call at a time"
             " and read each result before the next.\n\n"
             "Spend them in this order:\n"
             "1. If the resolution criteria or fine print name a source or link to one, open it"
@@ -3587,8 +3592,8 @@ def research_call(**fields) -> spend.Call:
     """A healthy research reply on Rob's key, but for the fields given."""
     values = dict(
         question="https://www.metaculus.com/questions/46392/",
-        part="research: anthropic/claude-sonnet-5-5 + web search and fetch",
-        model="anthropic/claude-sonnet-5-5", cost=0.2, basis="litellm", generation=None,
+        part="research: anthropic/claude-sonnet-5-6 + web search and fetch",
+        model="anthropic/claude-sonnet-5-6", cost=0.2, basis="litellm", generation=None,
         prompt_tokens=40000, cache_reads=20000, searches=5, search_tries=5, search_pages=5,
         fetch_tries=1, stop="stop",
     )  # fmt: skip
@@ -3639,7 +3644,7 @@ def check_research_watch() -> None:
     assert research_watch.replies([
         picked,
         research_call(part="forecast 1"),
-        research_call(model="openrouter/anthropic/claude-sonnet-5.5:online"),
+        research_call(model="openrouter/anthropic/claude-sonnet-5.6:online"),
     ]) == [picked]  # fmt: skip
 
     bad = research_call(search_pages=0, search_errors=("too_many_requests",))
@@ -3758,11 +3763,11 @@ def check_research_watch() -> None:
 
     # through main: a cut-short reply is a call and "returned nothing", and counts once
     health = main.ResearchHealth()
-    name = "anthropic/claude-sonnet-5-5 + web search and fetch"
+    name = "anthropic/claude-sonnet-5-6 + web search and fetch"
     health.record(name, "returned nothing")
     health.record(name, "APIConnectionError")
     health.record("asknews/latest", "KeyError")  # another source's failure isn't the tools'
-    health.record("openrouter/anthropic/claude-sonnet-5.5:online", "TimeoutError")
+    health.record("openrouter/anthropic/claude-sonnet-5.6:online", "TimeoutError")
     opened: list[tuple] = []
     real_alert = alerts.research_degraded
     alerts.research_degraded = lambda *args: opened.append(args) or True  # type: ignore[assignment]
@@ -4044,7 +4049,7 @@ def _research_policy() -> None:
     health = bot.research_health
     assert health.without_research == ["https://example.invalid/q/77"], health
     asknews, online = health.sources["asknews/latest"], health.sources[
-        "openrouter/anthropic/claude-sonnet-5.5:online"
+        "openrouter/anthropic/claude-sonnet-5.6:online"
     ]
     assert (asknews.searches, asknews.worked, dict(asknews.failures)) == (
         3, 0, {"RuntimeError": 3}
@@ -4101,7 +4106,7 @@ def check_web_research_wait() -> None:
 
 def _web_research_wait(path: str) -> None:
     url = "https://example.invalid/q/77"
-    web = "openrouter/anthropic/claude-sonnet-5.5:online"
+    web = "openrouter/anthropic/claude-sonnet-5.6:online"
 
     def bot_whose_web(answer, **kwargs):
         bot = main.RcForecastBot(publish_reports_to_metaculus=False, **kwargs)
@@ -4286,11 +4291,11 @@ def check_health_warnings() -> None:
     """A research source that fails leaves the run green; it is annotated instead."""
     health = main.ResearchHealth()
     health.record("asknews/latest")
-    health.record("anthropic/claude-sonnet-5-5 + web search and fetch", "BadRequestError")
-    health.record("anthropic/claude-sonnet-5-5 + web search and fetch", "BadRequestError")
-    health.record("anthropic/claude-sonnet-5-5 + web search and fetch")
+    health.record("anthropic/claude-sonnet-5-6 + web search and fetch", "BadRequestError")
+    health.record("anthropic/claude-sonnet-5-6 + web search and fetch", "BadRequestError")
+    health.record("anthropic/claude-sonnet-5-6 + web search and fetch")
     assert main.health_warnings(health) == [
-        "::warning title=Research source failed::anthropic/claude-sonnet-5-5 + web search and fetch"
+        "::warning title=Research source failed::anthropic/claude-sonnet-5-6 + web search and fetch"
         " failed 2 of 3 searches (BadRequestError x2)"
     ], main.health_warnings(health)
     assert main.health_warnings(main.ResearchHealth()) == []
@@ -4698,7 +4703,7 @@ def _spend_stop_reason() -> None:
             with spend.tagged(question="https://example.invalid/q/3", part="parsing"):
                 spend.record_response("anthropic/claude-haiku-5-5", FakeResponse(cost=0.01))
             with spend.tagged(question="https://example.invalid/q/3", part="research: x"):
-                spend.record_response("anthropic/claude-sonnet-5-5", reply("stop", tools=("web_search",)))
+                spend.record_response("anthropic/claude-sonnet-5-6", reply("stop", tools=("web_search",)))
     finally:
         spend.logger.setLevel(level)
         spend.logger.removeHandler(handler)
@@ -4772,7 +4777,7 @@ def _spend_through_the_bot() -> None:
     from collections import Counter
 
     assert Counter(c.part for c in ledger.calls) == {
-        "research: openrouter/anthropic/claude-sonnet-5.5:online": 1,
+        "research: openrouter/anthropic/claude-sonnet-5.6:online": 1,
         "summary": 1,
         "forecast 1": 1,
         "forecast 2": 1,
@@ -4781,7 +4786,7 @@ def _spend_through_the_bot() -> None:
     }, [c.part for c in ledger.calls]
     assert {c.question for c in ledger.calls} == {"https://example.invalid/q/77"}
     assert models == {
-        "research": {"openrouter/anthropic/claude-sonnet-5.5:online"},
+        "research": {"openrouter/anthropic/claude-sonnet-5.6:online"},
         "forecast": {budget.OPUS},
         "parsing": {"openrouter/anthropic/claude-haiku-5.5"},
         "summary": {"openrouter/anthropic/claude-haiku-5.5"},
@@ -4792,7 +4797,7 @@ def _spend_through_the_bot() -> None:
         spend.breakdown("FutureEval", ledger, main.question_statuses([q], results, publish=False))
     )
     for expected in (
-        "| Question | Status | Research: openrouter/anthropic/claude-sonnet-5.5:online"
+        "| Question | Status | Research: openrouter/anthropic/claude-sonnet-5.6:online"
         " | Forecast 1 | Forecast 2 | Forecast 3 | Parsing and summary | Total |",
         "| [77](https://example.invalid/q/77) | dry run | $0.400 | $0.050 | $0.050 | $0.050"
         " | $0.016 | $0.566 |",

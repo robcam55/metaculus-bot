@@ -32,8 +32,9 @@ logger = logging.getLogger(__name__)
 API = "https://api.anthropic.com/v1/models"
 ANTHROPIC_VERSION = "2023-06-01"
 # Every model released by the 2026-10-28 review was weighed then. That review moved
-# research to Sonnet 5.5 and parsing to Haiku 5.5, kept Opus 5.5 for forecasts (Opus 5.6
-# since s8, in setups.py), and left out Fable 5.1, at 2.5 times Opus 5.5's price
+# research to Sonnet 5.5 and parsing to Haiku 5.5, kept Opus 5.5 for forecasts, and left
+# out Fable 5.1, at 2.5 times Opus 5.5's price. Opus 5.6 forecasts since s8 and Sonnet 5.6
+# researches since s9 (setups.py)
 RELEASED_AFTER = date(2026, 10, 28)
 # What each model the bot runs does, and the Test Bot input that tries a replacement
 ROLES = {

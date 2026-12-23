@@ -119,8 +119,8 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
     `ANTHROPIC_API_KEY`.
   - They never pay for the Metaculus Cup, because Metaculus gives them for FutureEval and
     MiniBench only.
-  - On the credits, the pacing tier below picks Opus 5.6 or Sonnet 5.5. The Cup's personal
-    key runs Sonnet 5.5.
+  - On the credits, the pacing tier below picks Opus 5.6 or Sonnet 5.6. The Cup's personal
+    key runs Sonnet 5.6.
   - **Your own key takes over when the credits run out.** Once they can't pay for another
     question above the $2 reserve (at most $2.65 left at `opus-3`; at measured costs the
     last credits run usually ends a little under $2), and if `ANTHROPIC_API_KEY` is set,
@@ -136,9 +136,9 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
 
   Haiku 5.5 parses in every case, at low effort. These models reject sampling parameters,
   so none are sent. On Anthropic's own API the forecasters think at `high` effort
-  (`FORECASTER_EFFORT`; Opus 5.6 defaults to `medium`), and each reply may run to 32,000
-  tokens (research 16,000, parsing 8,000), where litellm's default of 4,096 would leave
-  Opus 5.6, Sonnet 5.5 and Haiku 5.5, which always think, too little room.
+  (`FORECASTER_EFFORT`; Opus 5.6 defaults to `medium`), and so does research. Each of those
+  replies may run to 32,000 tokens (parsing 8,000), where litellm's default of 4,096 would
+  leave Opus 5.6, Sonnet 5.6 and Haiku 5.5, which always think, too little room.
 - **Paced spending (`budget.py`).** Metaculus funds the key in steps:
   - about $100 to start;
   - more automatically after above-average MiniBench results;
@@ -152,8 +152,8 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
   |---|---|---|
   | `opus-5` | 5 × Opus 5.6 | $0.40 |
   | `opus-3` | 3 × Opus 5.6 | $0.30 |
-  | `sonnet-3` | 3 × Sonnet 5.5 | $0.23 |
-  | `sonnet-1` | 1 × Sonnet 5.5, the last resort | $0.18 |
+  | `sonnet-3` | 3 × Sonnet 5.6 | $0.23 |
+  | `sonnet-1` | 1 × Sonnet 5.6, the last resort | $0.18 |
 
   The estimates are about 40% above the first live test (2026-10-02): `opus-3` cost $0.13
   to $0.35 a question, $0.21 on average, and web-search research was most of it.
@@ -204,8 +204,8 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
   - AskNews news search: by default one latest-news call per question, to fit the free
     tier's 1,000 calls a month. The template's version uses six. `ASKNEWS_STRATEGY` and
     `ASKNEWS_ARTICLES` change this without a code change.
-  - A search-backed model: Sonnet 5.5 with OpenRouter's `:online` (Anthropic's own web search,
-    which Metaculus's credits cover). On your own key, Sonnet 5.5 calls Anthropic's web
+  - A search-backed model: Sonnet 5.6 with OpenRouter's `:online` (Anthropic's own web search,
+    which Metaculus's credits cover). On your own key, Sonnet 5.6 calls Anthropic's web
     search and fetch tools directly (`web_search_20260209` and `web_fetch_20260309`, with
     `allowed_callers`, not from inside code), up to five searches and two page fetches a
     question, with a note giving that allowance and an order of priorities. Each round of
@@ -541,7 +541,7 @@ an older setup.
    4. Test it: `Actions → Test Bot → Run workflow` with "Who pays" set to `own-key`. It
       forecasts three bot-testing-area questions on your key, for about $2. The run
       page's "Your Anthropic key" section shows the spend, and the research table should
-      show `anthropic/claude-sonnet-5-5 + web search and fetch` working. The log's `Spend:` lines show
+      show `anthropic/claude-sonnet-5-6 + web search and fetch` working. The log's `Spend:` lines show
       the research calls' cache reads.
 
    The Metaculus Cup workflow uses this key too, but only when you run it by hand.
@@ -620,14 +620,14 @@ Other optional repository variables (empty means the default):
 | `MINIBENCH_ID` | The package's current MiniBench (`minibench`) |
 | `METACULUS_CUP_ID` | `33108`, the Fall 2026 Cup (personal key only) |
 | `PARSER_MODEL` | Claude Haiku 5.5 through the same route. `anthropic/claude-haiku-4-5` brings back the old parser (at temperature 0). |
-| `SEARCH_MODEL` | `openrouter/anthropic/claude-sonnet-5.5:online` (OpenRouter route only) |
-| `FORECASTER_MODEL` | `anthropic/claude-sonnet-5-5` (Metaculus Cup only; on the credits, and on your own key after them, the tier picks) |
+| `SEARCH_MODEL` | `openrouter/anthropic/claude-sonnet-5.6:online` (OpenRouter route only) |
+| `FORECASTER_MODEL` | `anthropic/claude-sonnet-5-6` (Metaculus Cup only; on the credits, and on your own key after them, the tier picks) |
 | `EXTRA_FORECASTERS` | Empty: none. OpenRouter models, comma-separated, each with an optional count, that forecast beside the bot's own in FutureEval and MiniBench on your `OPENROUTER_OWN_API_KEY` (Setup, step 11), for example `openrouter/openai/gpt-6.1-sol:2,openrouter/google/gemini-4-argon:1`. At most 5 extra forecasts, and never more than the bot's own. |
 | `AGENT_MODE` | Empty: off. `blend` averages in a second forecaster that does its own research, once a setup counts it; with `blend:both` its code can open pages too (see [Second forecaster](#second-forecaster)). Your own Anthropic key only. |
 | `RESEARCH_WEB_FETCH` | On (Rob's own key only): research may open two pages a question. `false` turns it off, leaving web search alone. |
-| `RESEARCH_TOOLS` | `direct:5` (Rob's own key only): Sonnet 5.5 calls web search and fetch directly, up to five searches a question. Written mode:searches, 1 to 6. `basic:N` uses the older tool versions. `filtered:N` uses dynamic filtering; `filtered:4` is the setup before 2026-11-04, the one that lost results. A mistyped value stops the run at startup. |
+| `RESEARCH_TOOLS` | `direct:5` (Rob's own key only): Sonnet 5.6 calls web search and fetch directly, up to five searches a question. Written mode:searches, 1 to 6. `basic:N` uses the older tool versions. `filtered:N` uses dynamic filtering; `filtered:4` is the setup before 2026-11-04, the one that lost results. A mistyped value stops the run at startup. |
 | `RESEARCH_TOOL_NOTE` | On (Rob's own key only): research gets a short note with its allowance and order. `false` removes it. `filtered` never sends one. |
-| `FORECASTER_EFFORT` | `high` (Anthropic's own API, and the extra forecasters as OpenRouter's reasoning effort). `low` or `medium` sets that level; `default` sends none, which is `medium` on Opus 5.6 and `high` on Sonnet 5.5. |
+| `FORECASTER_EFFORT` | `high` (Anthropic's own API, and the extra forecasters as OpenRouter's reasoning effort). `low` or `medium` sets that level; `default` sends none, which is `medium` on Opus 5.6 and Sonnet 5.6. |
 | `PREDICTIONS_PER_REPORT` | 5 (Metaculus Cup only) |
 | `ASKNEWS_STRATEGY` | `latest`: one latest-news search per question, covering the past day or two. `archive` searches the AskNews archive (about two months) instead; `both` does both, 12 seconds apart. Archive searches may count as several calls against AskNews's quota: confirm with AskNews first. |
 | `ASKNEWS_ARTICLES` | 8 articles per AskNews search |
@@ -650,7 +650,7 @@ The main architectural choices and the reasons behind them. Each links to where 
   - **Why a watchdog.** When GitHub turns the Worker away, the error shows only in Cloudflare's logs and the bot drops to the backup clock, every four hours or so, missing a third to two thirds of FutureEval questions with every run green. `clock_watchdog.py` opens an issue when no Worker run is under two hours old.
 
   — [rc_trader's 2026-09-23 audit](https://github.com/robcam55/rc_trader/blob/main/docs/audit/2026-09-23-AUDIT.md) (§8, Rob's hosting choice, 2026-09-23). The Cloudflare clock is Rob's choice of 2026-10-02, built in [#3](https://github.com/robcam55/metaculus-bot/pull/3). The question windows are from [Metaculus's resources page](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/), and the `BOT_ENABLED` gate from [the workflow](.github/workflows/run_bot_on_tournament.yaml). No storage is *inferred*. The backup clock's own workflow and the watchdog came from Claude's health review of 2026-10-28, with Rob's go-ahead that day, in [#13](https://github.com/robcam55/metaculus-bot/pull/13). The Actions cache exception was Claude's proposal, which Rob ratified on 2026-11-04; see the 2026-11-04 entry. Keeping the waited questions' URLs in the same file was Claude's choice in [#20](https://github.com/robcam55/metaculus-bot/pull/20), which Rob ratified in chat on 2026-11-08 ("Ratified, all five"); see the 2026-11-08 entry on the wait.
-- **Claude models: Opus 5.6 on Metaculus's credits and on Rob's key after them, Sonnet 5.5 on the Cup's personal key; Sonnet 5.5 searches and Haiku 5.5 parses.** Opus 5.5 forecast until s8 (the Opus 5.6 entry below). The bot is the external check on rc_trader's forecasting engine, which runs on Claude, and Metaculus's credits cover Anthropic models. — [rc_trader's 2026-09-23 audit](https://github.com/robcam55/rc_trader/blob/main/docs/audit/2026-09-23-AUDIT.md) (§8, D-14: "upgrade it as the §4 engine lands"). The switch to Opus 5.5 was Claude's, in [f4dfc32](https://github.com/robcam55/metaculus-bot/commit/f4dfc32), and Rob's credit application of 2026-09-24 described it. Sonnet 5.5 (same price as Sonnet 5) and Haiku 5.5 (a tenth of Haiku 4.5's price) replaced Sonnet 5 and Haiku 4.5 on 2026-10-28, at Rob's request to run the newest version of each model, in [#13](https://github.com/robcam55/metaculus-bot/pull/13). Opus 5.5 was already the newest Opus. Claude Fable 5.1, a tier above Opus at 2.5 times its price, was left as Rob's call.
+- **Claude models: Opus 5.6 on Metaculus's credits and on Rob's key after them, Sonnet 5.6 on the Cup's personal key; Sonnet 5.6 searches and Haiku 5.5 parses.** Opus 5.5 forecast until s8 and Sonnet 5.5 searched until s9 (their entries below). The bot is the external check on rc_trader's forecasting engine, which runs on Claude, and Metaculus's credits cover Anthropic models. — [rc_trader's 2026-09-23 audit](https://github.com/robcam55/rc_trader/blob/main/docs/audit/2026-09-23-AUDIT.md) (§8, D-14: "upgrade it as the §4 engine lands"). The switch to Opus 5.5 was Claude's, in [f4dfc32](https://github.com/robcam55/metaculus-bot/commit/f4dfc32), and Rob's credit application of 2026-09-24 described it. Sonnet 5.5 (same price as Sonnet 5) and Haiku 5.5 (a tenth of Haiku 4.5's price) replaced Sonnet 5 and Haiku 4.5 on 2026-10-28, at Rob's request to run the newest version of each model, in [#13](https://github.com/robcam55/metaculus-bot/pull/13). Opus 5.5 was already the newest Opus. Claude Fable 5.1, a tier above Opus at 2.5 times its price, was left as Rob's call.
 - **Metaculus's credits pay first, and never for the Metaculus Cup.**
   - **Cup on a personal key.** Metaculus gives the credits for FutureEval and MiniBench only, so the Cup, and any experiment run there, needs a personal key.
   - **Credits before a personal key.** The personal key was meant as a stopgap until the credits arrived, so when both are set the credits win.
@@ -703,7 +703,7 @@ The main architectural choices and the reasons behind them. Each links to where 
 
   — Rob's go-ahead of 2026-11-08 ("All recommended") to the missed-question check on the [next-steps page](https://claude.ai/artifact/7Lazv9L3zN6bP3sif7z3xi). The 8-day window, the issue, and counting unknown status apart were Claude's choices, which Rob ratified in chat on 2026-11-08 ("Merged, all ratified"). Reading only questions that opened in the last 30 days, and the 1,000-question read limit, were also Claude's. They were put to him separately, and he ratified them the same evening ("Ratified, all five"). Running it daily as well was decision 3 of the [design review](https://claude.ai/artifact/S74Ts4ARAnva1rCqqYopcZ), option A, which Rob chose in chat on 2026-11-23 ("All recommended"); it changes the weekly-only rule above. That page put the daily step in the model-watch workflow and running the Monday step after a failed review to him. Turning the daily run red when the check can't run, titling issues by the closing week, the questions-read line and the hand-run window were Claude's design choices; not otherwise ratified.
 - **Two independent research sources, several forecasts, a trimmed mean.**
-  - **Two sources.** Search luck drove most of the night-to-night noise in rc_trader's own forecasts. So each question gets AskNews latest news and Sonnet 5.5 with native web search, and if one source fails, the other still feeds the forecast.
+  - **Two sources.** Search luck drove most of the night-to-night noise in rc_trader's own forecasts. So each question gets AskNews latest news and Sonnet 5.6 with native web search, and if one source fails, the other still feeds the forecast.
   - **One AskNews call by default.** AskNews's free tier allows 1,000 calls a month, so it gets one latest-news call per question. `ASKNEWS_STRATEGY` and `ASKNEWS_ARTICLES` raise that without a code change once AskNews confirms its quota.
   - **A trimmed mean.** Several forecasts from one report are combined with a trimmed mean, which beat the median in Halawi et al. (2024).
 
@@ -815,6 +815,15 @@ The main architectural choices and the reasons behind them. Each links to where 
   - **Going back.** `BUDGET_TIER=sonnet-3` takes the bot off Opus at once, without a merge. To return to Opus 5.5, put its two ids back in `budget.py` and in the tests that name them, with a setup of its own.
 
   — Claude's proposal of 2026-12-23, in the review Rob asked for that day in chat ("Now that Opus 5.6 is out, I want to make sure that we are using the most cutting-edge methods to beat the field and make our predictions as accurate as possible"). **Rob's go-ahead for the switch: not given yet. Add his words and the date here before merging.**
+- **Claude Sonnet 5.6 does the research in place of Sonnet 5.5 (s9).** The panel's web research call runs on `claude-sonnet-5-6`, with the same price ($2 and $10 a million tokens), brief, tools and limits. The cheaper budget tiers and the Cup, which forecast on the same id, move with it.
+  - **Evidence.** On 2026-12-23 both models researched the same 24 closed questions, on the bot's brief and its limits of five searches and two pages, in Claude Code. Two graders, who weren't told which report was whose, marked each question's deciding facts. 61% of them were in Sonnet 5.6's reports with a current value, and 53% in Sonnet 5.5's (8 points apart, standard error 6). The rule written beforehand asked only that the new model not be clearly worse. So this shows no loss and doesn't prove a gain. Claude expects about +0.5 points a question (-0.5 to +2).
+  - **Effort is now set.** Sonnet 5.5 thinks at `high` when nothing is sent, Sonnet 5.6 at `medium`. So the call sends `high` (`RESEARCH_EFFORT`), with the forecasts' room of 32,000 tokens and 8 minutes. On Metaculus's credits no effort is sent, and it would run at `medium`.
+  - **Cost.** $0.27 a question against $0.23 in that test, so expect about 4 cents more than the $0.21 the call costs today.
+  - **Not used: Opus 5.6 for this call.** Its reports held 68%, which is 7 points (5) above Sonnet 5.6 for about 18 cents more. The rule asked for 10.
+  - **What it leaves open.** Agents with the second forecaster's instructions had 90% of the same facts. The judges who listed the facts had read those answers, which flatters them, but on the first fact each judge named it was still 98% against 69% for Sonnet 5.5. One call with two pages misses what sits in a data service: weather models, daily tables, betting lines.
+  - **Going back.** Put Sonnet 5.5's two ids back in `budget.py` and in the tests that name them, with a setup of its own.
+
+  — Claude's proposal of 2026-12-23, in the same review as the Opus 5.6 entry. **Rob's go-ahead: not given yet. Add his words and the date here before merging.**
 - **New Claude models flagged daily, never switched to automatically (`model_watch.py`).** Rob asked on 2026-10-28 to evaluate each new Claude release so the bot doesn't fall behind, by auto-update or at least a notice. A notice was chosen over an automatic switch for four reasons. Anthropic's model ids are fixed versions with no "latest" alias. Haiku 5.5 and Sonnet 5.5 each rejected a setting the bot sent, which would have failed every question until fixed. A new tier can cost far more (Fable 5.1 is 2.5 times Opus 5.5). And litellm must know a new model's price before the spend figures work. The check lists models through Anthropic's Models API, which costs nothing, and opens one issue per model released after 2026-10-28. The Test Bot's trial inputs let a new model be tried on bot-testing-area questions, which the rules allow, before a switch. Quality isn't judged by backtests, because a newer model may have seen the outcomes in training. In [#13](https://github.com/robcam55/metaculus-bot/pull/13).
 
   — Claude's 2026-10-28 health review; Rob's go-ahead that day, built in [#13](https://github.com/robcam55/metaculus-bot/pull/13).

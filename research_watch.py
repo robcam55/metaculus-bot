@@ -2,7 +2,7 @@
 Whether research on Rob's key is reaching its reports, across runs.
 
 A reply with text counted as research that worked, so from 10-31 to 11-03 most reports lost
-their searches with every run green (README, Why). Each Sonnet 5.5 research reply is now
+their searches with every run green (README, Why). Each Claude research reply is now
 read for signs of that, and the last WINDOW outcomes are kept between runs: most runs carry
 one question, so a rule within one run rarely sees enough. The same file remembers which
 questions already waited once for web research that came back empty (main.py,

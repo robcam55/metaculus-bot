@@ -286,7 +286,7 @@ def _litellm_estimate(response: Any, model: str, searches: int) -> float | None:
 
 def _anthropic_tokens(model: str, prompt: int, completion: int, reads: int, writes: int) -> float:
     """Tokens at litellm's prices for Anthropic's model. prompt_tokens includes the cached
-    tokens, which cost a tenth of the input price to read (Sonnet 5; Opus 5.5 and 5.6 a twentieth)
+    tokens, which cost a tenth of the input price to read (Sonnet 5; Opus and Sonnet 5.5 and 5.6 a twentieth)
     and 1.25 times it to write, so those are priced from the raw counts: litellm's own
     usage-based figure prices only a thinking summary's tokens as output when one is
     returned."""
@@ -296,7 +296,7 @@ def _anthropic_tokens(model: str, prompt: int, completion: int, reads: int, writ
         row = litellm.model_cost.get(model.removeprefix("anthropic/")) or {}
         base, output = row.get("input_cost_per_token"), row.get("output_cost_per_token")
         if base and output:
-            read = row.get("cache_read_input_token_cost") or base * (0.05 if re.search(r"opus-5-[56]", model) else 0.1)
+            read = row.get("cache_read_input_token_cost") or base * (0.05 if re.search(r"(?:opus|sonnet)-5-[56]", model) else 0.1)
             write = row.get("cache_creation_input_token_cost") or base * 1.25
             return (prompt - reads - writes) * base + reads * read + writes * write + completion * output
     costs = litellm.cost_per_token(model=model, prompt_tokens=prompt, completion_tokens=completion)

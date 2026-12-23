@@ -41,6 +41,7 @@ from the dated list in `setups.py`. From s6 on, each forecast's summary names it
 | s6 | 2026-12-13 04:13 | Outcome checks, validated answers and the split research trial ([#33](https://github.com/robcam55/metaculus-bot/pull/33)) |
 | s7 | 2026-12-17 16:19 | Number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted ([#35](https://github.com/robcam55/metaculus-bot/pull/35)) |
 | s8 | not merged yet | Claude Opus 5.6 in place of Opus 5.5 for the panel's Opus forecasts (README, the Opus 5.6 entry) |
+| s9 | not merged yet | Claude Sonnet 5.6 in place of Sonnet 5.5 for research, at high effort (README, the Sonnet 5.6 entry) |
 
 ## Rules for every change
 
@@ -228,6 +229,23 @@ before the outcomes checks the gain, and the rest watches what can go wrong.
 - Rows that change meaning. The scorecard prints rule D's table once for each version of Opus, so
   the pairs start again at s8. The rows "from s4 on" and "from s2 on" in rules A to C take s8 in,
   and rule I's counts run on through it, because s8 changes neither the curves nor the research.
+
+**L. Sonnet 5.6 for research (s9).** Claude's proposal of 2026-12-23, written before any s9
+forecast; Rob hasn't ratified it. On 24 closed questions its reports held 61% of the deciding
+facts with a current value, against 53% for Sonnet 5.5 (standard error of the difference 6
+points). No score can confirm so small a change, and s9 goes live with s8 or soon after it, so
+the by-setup row doesn't decide this.
+- Lost research. The research watch opens an issue when 6 of the last 12 reports are degraded. If
+  it does within the first 40 questions under s9, recommend Sonnet 5.5 until the cause is found
+  (rule 6).
+- Cost. The research call averaged $0.21 over 25 questions under s7. If the first 30 under s9
+  average more than $0.32, tell Rob, with the monthly figure.
+- The facts. Judge the next change to research the way this one was judged: on about 40 questions
+  that have just closed, is each deciding fact in the report, and is its value current? That needs
+  no outcomes, so it takes days, not months.
+- Rows that change meaning. Rule I's count of failed page opens stops at s8, because another model
+  now chooses what to open. Its curve half runs on. Both halves of the split trial get the new
+  model, so read that trial's result for s9 questions apart.
 
 ## Recording verdicts
 

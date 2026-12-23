@@ -30,12 +30,12 @@ KEY_URL = "https://openrouter.ai/api/v1/key"
 # forecasts on the cheaper tiers and the Metaculus Cup), Haiku parses. model_watch.py
 # reads them here to notice newer releases; a switch changes them here
 OPUS = "openrouter/anthropic/claude-opus-5.6"
-SONNET = "openrouter/anthropic/claude-sonnet-5.5"
+SONNET = "openrouter/anthropic/claude-sonnet-5.6"
 HAIKU = "openrouter/anthropic/claude-haiku-5.5"
 # The same models on Rob's own Anthropic key, in litellm's ids for Anthropic's API
 ANTHROPIC_IDS = {
     OPUS: "anthropic/claude-opus-5-6",
-    SONNET: "anthropic/claude-sonnet-5-5",
+    SONNET: "anthropic/claude-sonnet-5-6",
     HAIKU: "anthropic/claude-haiku-5-5",
 }
 
