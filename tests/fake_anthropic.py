@@ -195,7 +195,7 @@ def events(answer: dict):
         "id": "msg_1",
         "type": "message",
         "role": "assistant",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "content": [],
         "stop_reason": None,
         "stop_sequence": None,

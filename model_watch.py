@@ -32,8 +32,8 @@ logger = logging.getLogger(__name__)
 API = "https://api.anthropic.com/v1/models"
 ANTHROPIC_VERSION = "2023-06-01"
 # Every model released by the 2026-10-28 review was weighed then. That review moved
-# research to Sonnet 5.5 and parsing to Haiku 5.5, kept Opus 5.5 for forecasts, and left
-# out Fable 5.1, at 2.5 times Opus 5.5's price
+# research to Sonnet 5.5 and parsing to Haiku 5.5, kept Opus 5.5 for forecasts (Opus 5.6
+# since s8, in setups.py), and left out Fable 5.1, at 2.5 times Opus 5.5's price
 RELEASED_AFTER = date(2026, 10, 28)
 # What each model the bot runs does, and the Test Bot input that tries a replacement
 ROLES = {
@@ -67,7 +67,7 @@ def list_models(key: str, timeout: float = 15) -> list[dict]:
 
 
 def _family(model_id: str) -> str:
-    """The model's line: "opus" for claude-opus-5-5, say."""
+    """The model's line: "opus" for claude-opus-5-6, say."""
     found = re.match(r"(?:anthropic/)?claude-([a-z]+)", model_id)
     return found.group(1) if found else model_id
 
@@ -98,7 +98,7 @@ def new_model_issue(model: dict) -> tuple[str, str]:
         trial = f"`anthropic/{model_id}` as the {field} model"
     else:
         where = (
-            "The bot runs no model in its line, so weigh it against Opus 5.5 for forecasts,"
+            "The bot runs no model in its line, so weigh it against Opus 5.6 for forecasts,"
             " at its price."
         )
         trial = f"`anthropic/{model_id}` as the forecaster model"
@@ -163,6 +163,8 @@ def check() -> list[str]:
             lines.append(f"Claude models: `{in_use}` is no longer listed{_told(opened)}.")
     for model in models:
         released = _released(model)
+        if f"anthropic/{model.get('id')}" in ROLES:
+            continue  # weighed when the bot moved to it
         if released is not None and released > RELEASED_AFTER and model.get("id"):
             opened = alerts.raise_alert(*new_model_issue(model))
             lines.append(f"Claude models: new, `{model['id']}` ({released}){_told(opened)}.")

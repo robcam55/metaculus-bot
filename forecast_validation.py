@@ -6,6 +6,7 @@ other forecasts. None means a complete, checkable variant can use the parser.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from contextlib import contextmanager
@@ -17,15 +18,28 @@ import spend
 from forecasting_tools import DatePercentile, GeneralLlm, Percentile, PredictedOptionList
 
 
+logger = logging.getLogger(__name__)
+
+# Opus 5.6's safeguards stop some prompts that Opus 5.5 answers (some biology and AI-research
+# questions), and asking it again usually ends the same way (Anthropic's page on refusals).
+# So a refused forecast gets one try on the older model with the same settings
+REFUSED_THEN = {"anthropic/claude-opus-5-6": "anthropic/claude-opus-5-5"}
+
+
 class NoReply(ValueError):
     """A forecaster's reply with no finished answer in it: cut off, or blank."""
 
 
 @contextmanager
-def completed_reply(role: str) -> Iterator[None]:
-    """Check after invocation so a cutoff doesn't trigger a new model retry loop."""
+def completed_reply(role: str, seen: list[str] | None = None) -> Iterator[None]:
+    """Check after invocation so a cutoff doesn't trigger a new model retry loop. `seen` gets
+    the stop reasons too, also when the invocation itself raised."""
     with spend.capture_stops() as stops:
-        yield
+        try:
+            yield
+        finally:
+            if seen is not None:
+                seen += stops
     for reason in stops:
         if reason.lower() in {
             "length", "max_tokens", "max_output_tokens", "pause_turn", "refusal",
@@ -35,7 +49,21 @@ def completed_reply(role: str) -> Iterator[None]:
 
 
 async def invoke(forecaster: GeneralLlm, prompt: str) -> str:
-    with completed_reply("forecast"):
+    """The forecaster's finished reply. One it refused is asked of REFUSED_THEN's model."""
+    stops: list[str] = []
+    try:
+        return await _invoke(forecaster, prompt, stops)
+    except Exception:
+        older = REFUSED_THEN.get(getattr(forecaster, "model", ""))
+        if older is None or stops[-1:] != ["refusal"]:
+            raise
+    logger.warning(f"{forecaster.model} refused this forecast; {older} answers in its place")
+    settings = {k: v for k, v in forecaster.litellm_kwargs.items() if k != "model"}
+    return await _invoke(GeneralLlm(model=older, allowed_tries=forecaster.allowed_tries, **settings), prompt)
+
+
+async def _invoke(forecaster: GeneralLlm, prompt: str, seen: list[str] | None = None) -> str:
+    with completed_reply("forecast", seen):
         reply = await forecaster.invoke(prompt)
     if not isinstance(reply, str) or not reply.strip():
         raise NoReply("Empty forecast reply")

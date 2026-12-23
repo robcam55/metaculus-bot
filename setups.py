@@ -54,6 +54,7 @@ SETUPS = (
         None,
         "number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted",
     ),
+    Setup("s8", None, "Claude Opus 5.6 in place of Opus 5.5 for the panel's Opus forecasts"),
 )
 
 # JUDGING.md rule A compares this setup and later ones against s1: s2 and s3 lost most of

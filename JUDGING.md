@@ -40,6 +40,7 @@ from the dated list in `setups.py`. From s6 on, each forecast's summary names it
 | s5 | 2026-11-09 00:10 | Empty web research waits once for the next run ([#20](https://github.com/robcam55/metaculus-bot/pull/20)) |
 | s6 | 2026-12-13 04:13 | Outcome checks, validated answers and the split research trial ([#33](https://github.com/robcam55/metaculus-bot/pull/33)) |
 | s7 | 2026-12-17 16:19 | Number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted ([#35](https://github.com/robcam55/metaculus-bot/pull/35)) |
+| s8 | not merged yet | Claude Opus 5.6 in place of Opus 5.5 for the panel's Opus forecasts (README, the Opus 5.6 entry) |
 
 ## Rules for every change
 
@@ -172,16 +173,20 @@ rules say what to tell him.
   **Result, 2026-12-17 ([run](https://github.com/robcam55/metaculus-bot/actions/runs/50134525044)):
   20 of 20 answered, none past its limit (the slowest took 149 seconds), $0.70 each. By this
   rule: recommend going on.**
+- That trial ran on Opus 5.5, and since s8 this forecaster runs on Opus 5.6. So before its
+  forecasts count, repeat it small: 10 closed questions in one run, the same way. Recommend going
+  on if at least 9 are answered, none runs past its limit and the average is at most $1.25 a
+  question. (Added on 2026-12-23, before it had answered anything on Opus 5.6.)
 - What it costs is for Rob to weigh, so give it to him by the month: the trial's average times
   170 questions, or 240 in a month with three MiniBench rounds, on top of the $70 or $99 the
   other Claude calls cost. If the average is above $1.25 a question, show him smaller limits and
   their cost beside it. At the trial's $0.70 that is about $119 or $168 more, so about $190 or
   $270 in all.
-- The sealed test of 2026-12-17: 72 questions answered by the audit's own agents before any of
-  them resolved (`forward/PROTOCOL.md` in the December audit's folder on Rob's PC). Recommend
-  against the blend only if the even average scores clearly worse than what the bot posted
-  (rule 3). About 60 are due to resolve by 12-26, so the reading on 12-27 is partial, and the
-  final one comes after 2027-01-08. Those agents could load web data straight into their code, and
+- The sealed test of 2026-12-17: 72 questions answered by the audit's own agents, on Opus 5.5,
+  before any of them resolved (`forward/PROTOCOL.md` in the December audit's folder on Rob's
+  PC). Recommend against the blend only if the even average scores clearly worse than what the
+  bot posted (rule 3). About 60 are due to resolve by 12-26, so the reading on 12-27 is partial,
+  and the final one comes after 2027-01-08. Those agents could load web data straight into their code, and
   did on 61 of the 72. This forecaster's code can open pages only with `:both`, and then only
   through the page tool, so it may do less well than that score.
 - The trial's answers are saved in the same folder, under `trial/`. Where its questions are also
@@ -199,6 +204,30 @@ rules say what to tell him.
 - Rules A to D judge the panel. So the scorecard leaves blended questions out of A's rows, out of
   B's row for s2 on and out of D's rows for the posted aggregate, and C and the rest of D read the
   panel's own forecasts. The row of the blend's own setup has them.
+
+**K. Opus 5.6 (s8).** Claude's proposal of 2026-12-23, written before any s8 forecast; Rob
+hasn't ratified it. A replay of 152 past questions put two Opus 5.6 forecasts 4.5 points a
+question above two of Opus 5.5 (standard error 1.4), and the panel 2.5 higher (0.7). Claude
+expects about 1.5 live (README, the Opus 5.6 entry). The by-setup row can't confirm a gain of
+that size, which would take several hundred questions, so it doesn't decide this. A test sealed
+before the outcomes checks the gain, and the rest watches what can go wrong.
+- The forward test. On 2026-12-23 two Opus 5.6 forecasts were written and sealed for 91 questions
+  that had closed and not resolved, each from the research report the live run used
+  (`opus56/forward56/` in the December audit's folder on Rob's PC). Score them against the live
+  run's first two Opus 5.5 forecasts on 12-27 (partial) and 2027-01-10 (final). Recommend going
+  back to Opus 5.5 only if Opus 5.6 is clearly worse (rule 3). The standard error should be about
+  1.8 on all 91, so the test can show a gain of 4 points but not one of 2.
+- Lost forecasts. Normal is none: under s6 3 of 216 were lost, all to a fault that s7 fixed. A
+  question that loses two or more of its three Opus forecasts, to refusals, cutoffs or answers
+  that can't be read, gets traced when it's found (rule 6). If that happens on two of the first 60
+  questions, recommend Opus 5.5 until the cause is fixed.
+- Cost: the three Opus forecasts' dollars a question, from the Spend lines ($0.195 over 25
+  questions under s7). If the first 30 questions average over half as much again, tell Rob, with
+  the monthly figure. The panel's total won't do: GPT and Gemini were silent under s7, and cost
+  about $0.15 a question when they answer.
+- Rows that change meaning. The scorecard prints rule D's table once for each version of Opus, so
+  the pairs start again at s8. The rows "from s4 on" and "from s2 on" in rules A to C take s8 in,
+  and rule I's counts run on through it, because s8 changes neither the curves nor the research.
 
 ## Recording verdicts
 

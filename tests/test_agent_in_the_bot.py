@@ -180,7 +180,7 @@ class WholeQuestions(unittest.TestCase):
                     )
                     self.assertEqual(panel, line["payload"])
                     self.assertEqual((own["status"], own["payload"]), (status, None))
-                    self.assertEqual(own["label"], "anthropic/claude-opus-5-5-agent")
+                    self.assertEqual(own["label"], "anthropic/claude-opus-5-6-agent")
                     self.assertEqual(
                         (own["cost"], own["seconds"], own["searches"], own["pages"], own["requests"]),
                         (round(run.cost, 4), round(run.seconds, 1), [run.searches, run.searches_failed],
@@ -243,13 +243,13 @@ class WholeQuestions(unittest.TestCase):
         self.assertAlmostEqual(self.forecasts(posts)[0][0]["probability_yes"], (0.4 + 0.9) / 2)
         self.assertAlmostEqual(results[0].prediction, 0.65)
         (comment,) = self.comments(posts)
-        self.assertIn("*Forecaster 4*: 90.0%\\nModel: anthropic/claude-opus-5-5-agent", comment)
+        self.assertIn("*Forecaster 4*: 90.0%\\nModel: anthropic/claude-opus-5-6-agent", comment)
         self.assertIn("The table opened.", comment)
         (record,) = records
         self.assertEqual(record["panel"], {"probability_yes": 0.4})
         self.assertEqual((record["agent"]["status"], record["agent"]["payload"]), ("answered", {"probability_yes": 0.9}))
         self.assertAlmostEqual(record["payload"]["probability_yes"], 0.65)
-        self.assertEqual(record["models"], ["anthropic/claude-opus-5.5"] * 3)  # the panel's
+        self.assertEqual(record["models"], ["anthropic/claude-opus-5.6"] * 3)  # the panel's
         self.assertIn("*Forecaster 4*", results[0].explanation)
         # Its cost is in the comment's total
         costs = []
@@ -376,7 +376,7 @@ class WholeQuestions(unittest.TestCase):
     def test_its_cost_is_counted(self):
         self.ask(question(), reply(*fetch(1), text("Probability: 90%")))
         own = [c for c in self.ledger.calls if c.part == af.PART]
-        self.assertEqual([(c.question, c.model) for c in own], [(ADDRESS, "anthropic/claude-opus-5-5")])
+        self.assertEqual([(c.question, c.model) for c in own], [(ADDRESS, "anthropic/claude-opus-5-6")])
         page = "\n".join(spend.breakdown("FutureEval", self.ledger))
         self.assertIn("| Second forecaster |", page)
 

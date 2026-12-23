@@ -9,11 +9,11 @@ questions a season against professional forecasters, with no money at risk.
 ## Evaluating the s6 changes
 
 The first forecast summary in each report carries an explicit setup line: `Setup: s6`
-from 2026-12-13, and `Setup: s7` since the fixes in the 2026-12-17 entry under "Why it's
-built this way". The s6 code checks whether a binary event may have qualified already
-and separates the event window from forecast close and adjudication. All research
-settings use these changes. The panel sizes, model choices, mixture and spending limits
-stay the same.
+from 2026-12-13, `Setup: s7` since the fixes in the 2026-12-17 entry under "Why it's
+built this way", and `Setup: s8` since Opus 5.6 forecasts. The s6 code checks whether a
+binary event may have qualified already and separates the event window from forecast
+close and adjudication. All research settings use these changes. The panel sizes, model
+choices, mixture and spending limits stayed the same in s6 and s7.
 
 **Answer checks.** Standard final probabilities and option lists are read directly. For
 supported variants, the parser sees only the final lines and its output must agree with
@@ -119,7 +119,7 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
     `ANTHROPIC_API_KEY`.
   - They never pay for the Metaculus Cup, because Metaculus gives them for FutureEval and
     MiniBench only.
-  - On the credits, the pacing tier below picks Opus 5.5 or Sonnet 5.5. The Cup's personal
+  - On the credits, the pacing tier below picks Opus 5.6 or Sonnet 5.5. The Cup's personal
     key runs Sonnet 5.5.
   - **Your own key takes over when the credits run out.** Once they can't pay for another
     question above the $2 reserve (at most $2.65 left at `opus-3`; at measured costs the
@@ -136,9 +136,9 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
 
   Haiku 5.5 parses in every case, at low effort. These models reject sampling parameters,
   so none are sent. On Anthropic's own API the forecasters think at `high` effort
-  (`FORECASTER_EFFORT`; Opus 5.5 defaults to `medium`), and each reply may run to 32,000
+  (`FORECASTER_EFFORT`; Opus 5.6 defaults to `medium`), and each reply may run to 32,000
   tokens (research 16,000, parsing 8,000), where litellm's default of 4,096 would leave
-  Opus 5.5, Sonnet 5.5 and Haiku 5.5, which always think, too little room.
+  Opus 5.6, Sonnet 5.5 and Haiku 5.5, which always think, too little room.
 - **Paced spending (`budget.py`).** Metaculus funds the key in steps:
   - about $100 to start;
   - more automatically after above-average MiniBench results;
@@ -150,8 +150,8 @@ The changes are in `main.py` (`RcForecastBot`), `budget.py`, `spend.py`, `alerts
 
   | Tier | Forecasts per question | Estimated cost per question |
   |---|---|---|
-  | `opus-5` | 5 × Opus 5.5 | $0.40 |
-  | `opus-3` | 3 × Opus 5.5 | $0.30 |
+  | `opus-5` | 5 × Opus 5.6 | $0.40 |
+  | `opus-3` | 3 × Opus 5.6 | $0.30 |
   | `sonnet-3` | 3 × Sonnet 5.5 | $0.23 |
   | `sonnet-1` | 1 × Sonnet 5.5, the last resort | $0.18 |
 
@@ -342,7 +342,7 @@ newer local litellm once hid a call that crashes on the pinned one.
 
 ## Second forecaster
 
-`agent_forecaster.py` is one Claude Opus 5.5 conversation a question that searches the web,
+`agent_forecaster.py` is one Claude Opus 5.6 conversation a question that searches the web,
 opens live pages, runs code and writes its own forecast. The bot then posts the even average
 of the panel's forecast and this one. It is off by default, and no setting alone makes its
 forecasts count in a tournament.
@@ -380,10 +380,11 @@ questions reviewers could make up, against a stand-in for Anthropic's server, ca
 and to about $10 with long PDFs. Four questions run at once, and none starts later than 25 minutes
 into a run.
 
-**Its trial.** On 2026-12-17 it answered 20 of 20 closed questions as `blend:both`, with nothing
-posted ([the run](https://github.com/robcam55/metaculus-bot/actions/runs/50134525044)). An answer
-took 71 seconds on average (20 to 149) and cost $0.70 ($0.38 to $1.10). That shows it works and
-what it costs, not whether it forecasts better.
+**Its trial.** On 2026-12-17, on Opus 5.5, it answered 20 of 20 closed questions as `blend:both`,
+with nothing posted ([the run](https://github.com/robcam55/metaculus-bot/actions/runs/50134525044)).
+An answer took 71 seconds on average (20 to 149) and cost $0.70 ($0.38 to $1.10). That shows it
+works and what it costs, not whether it forecasts better. Since s8 it runs on Opus 5.6, on which
+it hasn't been tried: a short repeat comes before its forecasts count (rule J).
 
 **When something goes wrong.** The panel's forecast stands alone: after an error, a time or
 cost limit, an answer that can't be read after one reminder, or a refusal by Anthropic's safety
@@ -420,9 +421,9 @@ preview of how it forecasts on those, and suggest not testing on them at all.
 [JUDGING.md](JUDGING.md). In this order:
 1. In the Claude Console, a monthly limit of about $350 for the bot's workspace (Setup, step
    9). The Claude calls cost about $70 in a month of 170 questions now, and about $99 in one with
-   three MiniBench rounds (240 questions). At its trial's $0.70 a question this forecaster adds
-   about $119 and $168, so about $190 and $270 in all. At the limit the whole bot stops until
-   the 1st, the panel included.
+   three MiniBench rounds (240 questions). At $0.70 a question, its cost on Opus 5.5, this
+   forecaster adds about $119 and $168, so about $190 and $270 in all. At the limit the whole
+   bot stops until the 1st, the panel included.
 2. `AGENT_MODE` to `blend:both`, the kind its trial ran. Until step 3 this changes no forecast,
    and every run's page says that no setup counts it.
 3. A pull request with a new setup in `setups.py` that says `agent=True`, and its row in
@@ -626,7 +627,7 @@ Other optional repository variables (empty means the default):
 | `RESEARCH_WEB_FETCH` | On (Rob's own key only): research may open two pages a question. `false` turns it off, leaving web search alone. |
 | `RESEARCH_TOOLS` | `direct:5` (Rob's own key only): Sonnet 5.5 calls web search and fetch directly, up to five searches a question. Written mode:searches, 1 to 6. `basic:N` uses the older tool versions. `filtered:N` uses dynamic filtering; `filtered:4` is the setup before 2026-11-04, the one that lost results. A mistyped value stops the run at startup. |
 | `RESEARCH_TOOL_NOTE` | On (Rob's own key only): research gets a short note with its allowance and order. `false` removes it. `filtered` never sends one. |
-| `FORECASTER_EFFORT` | `high` (Anthropic's own API, and the extra forecasters as OpenRouter's reasoning effort). `low` or `medium` sets that level; `default` sends none, which is `medium` on Opus 5.5 and `high` on Sonnet 5.5. |
+| `FORECASTER_EFFORT` | `high` (Anthropic's own API, and the extra forecasters as OpenRouter's reasoning effort). `low` or `medium` sets that level; `default` sends none, which is `medium` on Opus 5.6 and `high` on Sonnet 5.5. |
 | `PREDICTIONS_PER_REPORT` | 5 (Metaculus Cup only) |
 | `ASKNEWS_STRATEGY` | `latest`: one latest-news search per question, covering the past day or two. `archive` searches the AskNews archive (about two months) instead; `both` does both, 12 seconds apart. Archive searches may count as several calls against AskNews's quota: confirm with AskNews first. |
 | `ASKNEWS_ARTICLES` | 8 articles per AskNews search |
@@ -649,7 +650,7 @@ The main architectural choices and the reasons behind them. Each links to where 
   - **Why a watchdog.** When GitHub turns the Worker away, the error shows only in Cloudflare's logs and the bot drops to the backup clock, every four hours or so, missing a third to two thirds of FutureEval questions with every run green. `clock_watchdog.py` opens an issue when no Worker run is under two hours old.
 
   — [rc_trader's 2026-09-23 audit](https://github.com/robcam55/rc_trader/blob/main/docs/audit/2026-09-23-AUDIT.md) (§8, Rob's hosting choice, 2026-09-23). The Cloudflare clock is Rob's choice of 2026-10-02, built in [#3](https://github.com/robcam55/metaculus-bot/pull/3). The question windows are from [Metaculus's resources page](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/), and the `BOT_ENABLED` gate from [the workflow](.github/workflows/run_bot_on_tournament.yaml). No storage is *inferred*. The backup clock's own workflow and the watchdog came from Claude's health review of 2026-10-28, with Rob's go-ahead that day, in [#13](https://github.com/robcam55/metaculus-bot/pull/13). The Actions cache exception was Claude's proposal, which Rob ratified on 2026-11-04; see the 2026-11-04 entry. Keeping the waited questions' URLs in the same file was Claude's choice in [#20](https://github.com/robcam55/metaculus-bot/pull/20), which Rob ratified in chat on 2026-11-08 ("Ratified, all five"); see the 2026-11-08 entry on the wait.
-- **Claude models: Opus 5.5 on Metaculus's credits and on Rob's key after them, Sonnet 5.5 on the Cup's personal key; Sonnet 5.5 searches and Haiku 5.5 parses.** The bot is the external check on rc_trader's forecasting engine, which runs on Claude, and Metaculus's credits cover Anthropic models. — [rc_trader's 2026-09-23 audit](https://github.com/robcam55/rc_trader/blob/main/docs/audit/2026-09-23-AUDIT.md) (§8, D-14: "upgrade it as the §4 engine lands"). The switch to Opus 5.5 was Claude's, in [f4dfc32](https://github.com/robcam55/metaculus-bot/commit/f4dfc32), and Rob's credit application of 2026-09-24 described it. Sonnet 5.5 (same price as Sonnet 5) and Haiku 5.5 (a tenth of Haiku 4.5's price) replaced Sonnet 5 and Haiku 4.5 on 2026-10-28, at Rob's request to run the newest version of each model, in [#13](https://github.com/robcam55/metaculus-bot/pull/13). Opus 5.5 was already the newest Opus. Claude Fable 5.1, a tier above Opus at 2.5 times its price, was left as Rob's call.
+- **Claude models: Opus 5.6 on Metaculus's credits and on Rob's key after them, Sonnet 5.5 on the Cup's personal key; Sonnet 5.5 searches and Haiku 5.5 parses.** Opus 5.5 forecast until s8 (the Opus 5.6 entry below). The bot is the external check on rc_trader's forecasting engine, which runs on Claude, and Metaculus's credits cover Anthropic models. — [rc_trader's 2026-09-23 audit](https://github.com/robcam55/rc_trader/blob/main/docs/audit/2026-09-23-AUDIT.md) (§8, D-14: "upgrade it as the §4 engine lands"). The switch to Opus 5.5 was Claude's, in [f4dfc32](https://github.com/robcam55/metaculus-bot/commit/f4dfc32), and Rob's credit application of 2026-09-24 described it. Sonnet 5.5 (same price as Sonnet 5) and Haiku 5.5 (a tenth of Haiku 4.5's price) replaced Sonnet 5 and Haiku 4.5 on 2026-10-28, at Rob's request to run the newest version of each model, in [#13](https://github.com/robcam55/metaculus-bot/pull/13). Opus 5.5 was already the newest Opus. Claude Fable 5.1, a tier above Opus at 2.5 times its price, was left as Rob's call.
 - **Metaculus's credits pay first, and never for the Metaculus Cup.**
   - **Cup on a personal key.** Metaculus gives the credits for FutureEval and MiniBench only, so the Cup, and any experiment run there, needs a personal key.
   - **Credits before a personal key.** The personal key was meant as a stopgap until the credits arrived, so when both are set the credits win.
@@ -661,7 +662,7 @@ The main architectural choices and the reasons behind them. Each links to where 
   - **The promise it keeps.** The credit application promised a fallback to Sonnet 5 if credits ran short; pacing makes that fallback automatic.
   - **Awaiting Rob's ratification.** The tiers, the four-week horizon and MiniBench's priority are Claude's proposal.
   - **Estimates kept below measured costs.** On 2026-10-05 MiniBench questions cost $0.68 at `opus-5` and $0.45 at `opus-3` (40 questions, by the settled balance), against estimates of $0.40 and $0.30, so the pacer holds richer tiers than four weeks of credit would buy. Rob chose on 2026-10-06 to keep the estimates and tiers: he expects Metaculus to add credit after the early MiniBench results, and would fund the bot himself otherwise. In place of lowering the tiers sooner, the last week of credit runs at `sonnet-1` when no tier is pinned.
-  - **Pinned to Opus since 2026-10-07 (D-21).** `BUDGET_TIER=opus-3` holds both tournaments on three Opus 5.5 forecasts. Web search is about 70% of a question's cost, so Sonnet 5 would save only $0.03 to $0.06 a question, and MiniBench decides the top-ups. While pinned, neither the ladder nor the `sonnet-1` last week applies; the $2 floor does.
+  - **Pinned to Opus since 2026-10-07 (D-21).** `BUDGET_TIER=opus-3` holds both tournaments on three Opus forecasts. Web search is about 70% of a question's cost, so Sonnet 5 would save only $0.03 to $0.06 a question, and MiniBench decides the top-ups. While pinned, neither the ladder nor the `sonnet-1` last week applies; the $2 floor does.
 
   — Metaculus's funding email to Rob (2026-09-27, not public); proposed in [#1](https://github.com/robcam55/metaculus-bot/pull/1), not yet ratified. The pin is [rc_trader's D-21](https://github.com/robcam55/rc_trader/blob/main/docs/audit/2026-10-06-DECISIONS.md), approved by Rob on 2026-10-06 and set by him on 2026-10-07.
 - **Spend measured call by call, from OpenRouter's own figures (`spend.py`).**
@@ -793,7 +794,7 @@ The main architectural choices and the reasons behind them. Each links to where 
   - **One issue for each silent model.** On 12-15 both outside models failed on one question, for want of credit on Rob's OpenRouter key, and the existing alert opened [issue 34](https://github.com/robcam55/metaculus-bot/issues/34). From that question to 12-17 Gemini 4 Argon was missing on 24 of 29 and GPT-6.1 Sol on 6, and nothing more was told: one of the two usually still answered, and the open issue covered the two later questions that lost both. Now a model that gives no forecast on any question of a run, while another still answers on one of them, opens an issue titled by model and month, which counts only while open. A model that fails on one question and works on another in the same run is only annotated, as before. So is a run's one answer that came back but couldn't be read: that caused all four single failures on the 164 questions forecast from 11-04 to 12-05 that had resolved by 12-14, and the model wasn't silent. A reply that was cut off or blank is not such an answer (`NoReply`), and opens the issue. Most runs carry one question, so one passing outage can open an issue; its text says how to tell.
 
   — Rob's go-ahead of 2026-12-17 in chat ("Build it"), to changes 3, 4 and 5 and the alert on the [December audit](https://claude.ai/artifact/7u8Ls1kiZH2fzkJPRWzjP2), built in [#35](https://github.com/robcam55/metaculus-bot/pull/35). Claude's choices, not otherwise ratified: the tail's formula, the mixture's wider gap, the step check above 200 bins, the 25,000-token cap and its use in `basic`, blocking metaculus.com, what counts as the same number, and the alert's rule (one run, one model, the exception for one unreadable answer), title and text.
-- **A second forecaster that does its own research, off by default (2026-12-17).** One Claude Opus 5.5 conversation a question with web search, live pages and a code sandbox (`agent_forecaster.py`). What it does and its limits are under [Second forecaster](#second-forecaster).
+- **A second forecaster that does its own research, off by default (2026-12-17).** One Claude Opus conversation a question (5.5 when it was built and tried, 5.6 since s8) with web search, live pages and a code sandbox (`agent_forecaster.py`). What it does and its limits are under [Second forecaster](#second-forecaster).
   - **Why another kind of forecaster, not another copy.** The panel's members all read the same two research reports, so they miss the same facts. The [December audit](https://claude.ai/artifact/7u8Ls1kiZH2fzkJPRWzjP2) read 45 questions and found that the panel reasons well from what it is given and loses points where the research stopped a step early. In recent MiniBench rounds Metaculus's own bots did better as agents with tools than as plain forecasters, for all 18 models with at least 40 shared questions, by about 7 points a question. BotSoup already does part of that work, so the audit expects about 3.
   - **Why averaged half and half, not a sixth member or a replacement.** The yes/no average drops the highest and lowest of the panel's answers, and the audit's test agents were one of those on 22 of 31 questions. An even average never scores below the mean of its two parts, so it gains even if the agent is only as good as the panel.
   - **Why it can't count by a setting alone.** A repository variable changes without a review or a record, and the scorecard groups forecasts by the setups in `setups.py`. So `AGENT_MODE=blend` also needs an entry there, which is a pull request.
@@ -804,6 +805,16 @@ The main architectural choices and the reasons behind them. Each links to where 
 
   — Rob's go-ahead of 2026-12-17 in chat ("Build it"), to the [December audit](https://claude.ai/artifact/7u8Ls1kiZH2fzkJPRWzjP2)'s plan: build it switched off, run it silently on about 20 questions, score the sealed test, and ask him again before its forecasts count. Built in [#36](https://github.com/robcam55/metaculus-bot/pull/36). Claude's choices, not otherwise ratified: closed questions for those 20 in place of live ones, the model and its effort, the prompt, the tools and every limit, what it is told, posting the panel's forecast alone after a failure or a refusal, the 25-minute and 10-minute cutoffs, the two tries, the test for going further, and the second switch (`agent=True`) in `setups.py`.
 
+- **Claude Opus 5.6 forecasts in place of Opus 5.5 (s8).** The panel's three Opus forecasts run on `claude-opus-5-6`, and so does the second forecaster, which is still off and has only been tried on Opus 5.5. The price is the same ($4 and $20 a million tokens), effort stays `high`, and nothing else changes.
+  - **Evidence.** On 2026-12-23 both models answered 152 of the bot's own resolved questions again (asked 2026-11-04 to 12-05), twice each, from the research report saved when each was asked, with no web access and each question's own date. Two Opus 5.6 forecasts scored 4.5 points a question above two of Opus 5.5 (standard error 1.4), and 2.5 above (0.7) once averaged with the live GPT and Gemini forecasts. The replayed Opus 5.5 scored the same as the live one (-0.2, 1.0), so the test itself adds nothing. Claude expects less live, about 1.5 points with the full panel (0 to 3): it is one stretch of questions, and the next point.
+  - **Why a backtest counted here.** The rule in the model-watch entry below is not to judge a new model on past questions, because it may know the outcomes: Opus 5.6's training data runs to October 2026. So that was checked. Asked about 30 dated facts from November 3 to December 10, twice, it got 4 of 60 right and Opus 5.5 got 5, which is guessing; about facts from July it got 19 of 30 and Opus 5.5 none. So it doesn't remember these outcomes, but it knows more recent background. Without any research it did better on multiple choice (+20, 6) and on the earliest questions (+12, 8), and that part of the gain may fade as the knowledge ages.
+  - **Still to come.** Opus 5.6 also answered 91 questions before any of them resolved. They are scored on 2026-12-27 and 2027-01-10 (JUDGING.md rule K).
+  - **Tried in the same test and not used.** Maximum effort (+0.6, 1.2), a last Opus 5.6 call that reads all five answers and gives the forecast (+0.3, 0.5), and eleven percentiles in place of six (+0.6, 1.6).
+  - **If it refuses.** Opus 5.6's safeguards stop some biology and AI-research prompts that Opus 5.5 answers. If they stopped all three forecasts, the question would be lost, GPT's and Gemini's answers with it. So a refused forecast gets one try on Opus 5.5 with the same settings (`REFUSED_THEN` in `forecast_validation.py`), and the log says so. The comment still names Opus 5.6.
+  - **Access.** It needs an API account that allows 30-day data retention. Without that every call fails, while the key check, which uses Haiku, stays green. The Test Bot run on this branch that shows it answers: **not run yet. Link it here before merging.**
+  - **Going back.** `BUDGET_TIER=sonnet-3` takes the bot off Opus at once, without a merge. To return to Opus 5.5, put its two ids back in `budget.py` and in the tests that name them, with a setup of its own.
+
+  — Claude's proposal of 2026-12-23, in the review Rob asked for that day in chat ("Now that Opus 5.6 is out, I want to make sure that we are using the most cutting-edge methods to beat the field and make our predictions as accurate as possible"). **Rob's go-ahead for the switch: not given yet. Add his words and the date here before merging.**
 - **New Claude models flagged daily, never switched to automatically (`model_watch.py`).** Rob asked on 2026-10-28 to evaluate each new Claude release so the bot doesn't fall behind, by auto-update or at least a notice. A notice was chosen over an automatic switch for four reasons. Anthropic's model ids are fixed versions with no "latest" alias. Haiku 5.5 and Sonnet 5.5 each rejected a setting the bot sent, which would have failed every question until fixed. A new tier can cost far more (Fable 5.1 is 2.5 times Opus 5.5). And litellm must know a new model's price before the spend figures work. The check lists models through Anthropic's Models API, which costs nothing, and opens one issue per model released after 2026-10-28. The Test Bot's trial inputs let a new model be tried on bot-testing-area questions, which the rules allow, before a switch. Quality isn't judged by backtests, because a newer model may have seen the outcomes in training. In [#13](https://github.com/robcam55/metaculus-bot/pull/13).
 
   — Claude's 2026-10-28 health review; Rob's go-ahead that day, built in [#13](https://github.com/robcam55/metaculus-bot/pull/13).

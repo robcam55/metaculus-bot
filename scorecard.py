@@ -547,6 +547,21 @@ def _aggregate_points(q: dict) -> float | None:
 
 
 def members(questions: list[dict]) -> list[str]:
+    """The members table, once for each version of the panel's Opus: rule D judges an outside
+    model against the Opus it forecast beside, and Opus changes with a setup (s8)."""
+    named = [(q, {model for model, _ in _members(q)}) for q in questions]
+    versions = sorted({m for _, models in named for m in models if m.startswith("anthropic/claude-opus")})
+    if len(versions) < 2:
+        return _members_table(questions)
+    lines: list[str] = []
+    for i, version in enumerate(versions):
+        # questions with no Opus forecast, or only untagged ones, stay with the oldest version
+        part = [q for q, models in named if version in models or (i == 0 and not models & set(versions))]
+        lines += [f"**Questions {version} forecast**", "", *_members_table(part), ""]
+    return lines[:-1]
+
+
+def _members_table(questions: list[dict]) -> list[str]:
     """Yes/no and multiple choice. The posted aggregate against the average of its own
     members (only where the posted forecast came from the scored run and is the panel's own,
     not averaged with the second forecaster's), apart for questions with one model's

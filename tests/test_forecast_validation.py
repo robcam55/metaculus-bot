@@ -64,6 +64,46 @@ class CompletionTests(unittest.TestCase):
         with fv.completed_reply("parser"):
             asyncio.run(reply("stop"))
 
+    def test_a_refused_forecast_gets_one_try_on_the_older_opus(self):
+        new, old = "anthropic/claude-opus-5-6", "anthropic/claude-opus-5-5"
+
+        def ask(model, stops):
+            asked = []
+
+            async def reply(**kwargs):
+                asked.append(kwargs)
+                return litellm.ModelResponse(choices=[{
+                    "message": {"role": "assistant", "content": f"Probability: 40% from {kwargs['model']}"},
+                    "finish_reason": stops[kwargs["model"]], "index": 0,
+                }])  # fmt: skip
+
+            llm = GeneralLlm(model=model, api_key="fake", allowed_tries=1, max_tokens=32000, reasoning_effort="high")
+            with patch.object(general_llm, "acompletion", spend.metered(reply)):
+                try:
+                    return asyncio.run(fv.invoke(llm, "prompt")), asked
+                except Exception as e:
+                    return e, asked
+
+        with self.assertLogs("forecast_validation", "WARNING") as logged:
+            answer, asked = ask(new, {new: "refusal", old: "stop"})
+        self.assertEqual(answer, f"Probability: 40% from {old}")
+        self.assertIn(f"{new} refused this forecast; {old} answers in its place", logged.output[0])
+        self.assertEqual([a["model"] for a in asked], [new, old])
+        same = [{k: v for k, v in a.items() if k != "model"} for a in asked]
+        self.assertEqual(same[0], same[1])  # the key, the effort and the room for an answer go along
+        self.assertEqual(same[1]["reasoning_effort"], "high")
+        # both refuse: the forecast is lost, after one try each
+        with self.assertLogs("forecast_validation", "WARNING"):
+            answer, asked = ask(new, {new: "refusal", old: "refusal"})
+        self.assertIsInstance(answer, fv.NoReply)
+        self.assertEqual([a["model"] for a in asked], [new, old])
+        # a cutoff isn't a refusal, and no other model has a stand-in
+        for model, stop in ((new, "length"), (old, "refusal"), ("openrouter/openai/gpt-6.1-sol", "refusal")):
+            with self.subTest(model=model, stop=stop):
+                answer, asked = ask(model, {model: stop})
+                self.assertIsInstance(answer, fv.NoReply)
+                self.assertEqual([a["model"] for a in asked], [model])
+
     def test_a_model_that_said_nothing_is_told_from_one_that_was_misread(self):
         async def ask(reply):
             return await fv.invoke(SimpleNamespace(invoke=AsyncMock(return_value=reply)), "prompt")
