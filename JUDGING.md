@@ -41,7 +41,7 @@ from the dated list in `setups.py`. From s6 on, each forecast's summary names it
 | s6 | 2026-12-13 04:13 | Outcome checks, validated answers and the split research trial ([#33](https://github.com/robcam55/metaculus-bot/pull/33)) |
 | s7 | 2026-12-17 16:19 | Number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted ([#35](https://github.com/robcam55/metaculus-bot/pull/35)) |
 | s8 | not merged yet | Claude Opus 5.6 in place of Opus 5.5 for the panel's Opus forecasts, and every prompt says when the question opened (README, the Opus 5.6 entry) |
-| s9 | not merged yet | Claude Sonnet 5.6 in place of Sonnet 5.5 for research, at high effort (README, the Sonnet 5.6 entry) |
+| s9 | not merged yet | Claude Sonnet 5.6 in place of Sonnet 5.5 for research, at high effort; its brief names its only two tools (README, the Sonnet 5.6 entry) |
 
 ## Rules for every change
 
