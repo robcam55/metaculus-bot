@@ -388,8 +388,9 @@ into a run.
 **Its trial.** On 2026-12-17, on Opus 5.5, it answered 20 of 20 closed questions as `blend:both`,
 with nothing posted ([the run](https://github.com/robcam55/metaculus-bot/actions/runs/50134525044)).
 An answer took 71 seconds on average (20 to 149) and cost $0.70 ($0.38 to $1.10). That shows it
-works and what it costs, not whether it forecasts better. Since s8 it runs on Opus 5.6, on which
-it hasn't been tried: a short repeat comes before its forecasts count (rule J).
+works and what it costs, not whether it forecasts better. Since s8 it runs on Opus 5.6. There it
+answered 10 of 10 closed questions on 2026-12-23, the same way ([the run](https://github.com/robcam55/metaculus-bot/actions/runs/51407309451)),
+in 36 seconds on average (22 to 47) and for $0.74 ($0.33 to $1.24). Rule J's repeat is met.
 
 **When something goes wrong.** The panel's forecast stands alone: after an error, a time or
 cost limit, an answer that can't be read after one reminder, or a refusal by Anthropic's safety
@@ -426,11 +427,11 @@ preview of how it forecasts on those, and suggest not testing on them at all.
 [JUDGING.md](JUDGING.md). In this order:
 1. In the Claude Console, a monthly limit of about $350 for the bot's workspace (Setup, step
    9). The Claude calls cost about $70 in a month of 170 questions now, and about $99 in one with
-   three MiniBench rounds (240 questions). At $0.70 a question, its cost on Opus 5.5, this
-   forecaster adds about $119 and $168, so about $190 and $270 in all. At the limit the whole
+   three MiniBench rounds (240 questions). At $0.74 a question, its cost on Opus 5.6, this
+   forecaster adds about $125 and $177, so about $195 and $275 in all. At the limit the whole
    bot stops until the 1st, the panel included.
 2. Its trial again on Opus 5.6, small: 10 closed questions in one run of the Test Bot (rule J;
-   Claude's proposal).
+   Claude's proposal). Done on 2026-12-23, and it passed.
 3. `AGENT_MODE` to `blend:both`, the kind its trial ran. Until step 4 this changes no forecast,
    and every run's page says that no setup counts it.
 4. A pull request with a new setup in `setups.py` that says `agent=True`, and its row in
@@ -592,18 +593,18 @@ an older setup.
        ```
 
     2. Try it: `Actions → Test Bot → Run workflow` with "Who pays" `own-key` and, in
-       "Extra forecasters", for example `openrouter/openai/gpt-6.1-sol:2` (two GPT-6.1 Sol
+       "Extra forecasters", for example `openrouter/openai/gpt-6.2-sol:2` (two GPT-6.2 Sol
        forecasts) or `openrouter/google/gemini-4-argon:2`. The run page's "Extra
        forecaster" table should show every forecast worked, its notes the OpenRouter spend,
        and each forecaster's line in the posted comment its model.
     3. Turn it on for FutureEval and MiniBench with the repository variable
-       `EXTRA_FORECASTERS`, the same comma-separated list (for example
-       `openrouter/openai/gpt-6.1-sol:2,openrouter/google/gemini-4-argon:1`). The Metaculus
+       `EXTRA_FORECASTERS`, the same comma-separated list (since
+       2026-12-23 `openrouter/openai/gpt-6.2-sol:1,openrouter/google/gemini-4-argon:1`). The Metaculus
        Cup doesn't use it. With three Opus forecasts and two extras, yes/no questions take
        the trimmed mean of five; extras never outnumber the bot's own forecasts (one at a
        one-forecast tier). They run at `FORECASTER_EFFORT`, sent as OpenRouter's reasoning
-       effort, with a 32,000-token cap a call. Two GPT-6.1 Sol forecasts at high effort add
-       roughly $0.06-0.16 a question; Gemini 4 Argon's price reportedly doubles on Dec 1.
+       effort, with a 32,000-token cap a call. At high effort a GPT-6.2 Sol
+       forecast costs about $0.02 and a Gemini 4 Argon forecast about $0.15.
     4. Check the weekly scorecard’s paired “Marginal contribution by model” table to see
        what each model added to the panel. “Members and models” still compares individual
        forecasts on categorical questions. An extra that fails (no OpenRouter credit, say) only drops out of that
@@ -631,7 +632,7 @@ Other optional repository variables (empty means the default):
 | `PARSER_MODEL` | Claude Haiku 5.5 through the same route. `anthropic/claude-haiku-4-5` brings back the old parser (at temperature 0). |
 | `SEARCH_MODEL` | `openrouter/anthropic/claude-sonnet-5.6:online` (OpenRouter route only) |
 | `FORECASTER_MODEL` | `anthropic/claude-sonnet-5-6` (Metaculus Cup only; on the credits, and on your own key after them, the tier picks) |
-| `EXTRA_FORECASTERS` | Empty: none. OpenRouter models, comma-separated, each with an optional count, that forecast beside the bot's own in FutureEval and MiniBench on your `OPENROUTER_OWN_API_KEY` (Setup, step 11), for example `openrouter/openai/gpt-6.1-sol:2,openrouter/google/gemini-4-argon:1`. At most 5 extra forecasts, and never more than the bot's own. |
+| `EXTRA_FORECASTERS` | Empty: none. OpenRouter models, comma-separated, each with an optional count, that forecast beside the bot's own in FutureEval and MiniBench on your `OPENROUTER_OWN_API_KEY` (Setup, step 11), for example `openrouter/openai/gpt-6.2-sol:1,openrouter/google/gemini-4-argon:1`. At most 5 extra forecasts, and never more than the bot's own. |
 | `AGENT_MODE` | Empty: off. `blend` averages in a second forecaster that does its own research, once a setup counts it; with `blend:both` its code can open pages too (see [Second forecaster](#second-forecaster)). Your own Anthropic key only. |
 | `RESEARCH_WEB_FETCH` | On (Rob's own key only): research may open two pages a question. `false` turns it off, leaving web search alone. |
 | `RESEARCH_TOOLS` | `direct:5` (Rob's own key only): Sonnet 5.6 calls web search and fetch directly, up to five searches a question. Written mode:searches, 1 to 6. `basic:N` uses the older tool versions. `filtered:N` uses dynamic filtering; `filtered:4` is the setup before 2026-11-04, the one that lost results. A mistyped value stops the run at startup. |
@@ -753,6 +754,7 @@ The main architectural choices and the reasons behind them. Each links to where 
   - **Evidence.** In Metaculus's same-setup house bots, OpenAI's reasoning models led most seasons and no Claude model ever did: GPT-5.1-high scored 11.3 against Claude Sonnet 4.5-high's 8.9 in Spring 2026, with overlapping intervals. In the Spring 2026 survey, using GPT-5.4 as the final model was the strongest single marker of score (r=+0.42), and Opus about zero; that is correlational. On ForecastBench today, GPT-6.1 Sol and Opus 5.5 are level (62.3 and 62.5). nostreambot found no gain from mixing vendors at three members. Gemini 4 Argon has no forecasting record yet; Metaculus added a house bot for it on Oct 15.
   - **Choice.** Extra members beside the three Opus forecasts, not a switch: a hedge on the model choice and less alike errors, worth perhaps +1 a question, not a step change. With five members the yes/no aggregate is the trimmed mean; a three-member mix was avoided, because the median mutes the odd member out. Each forecast names its model, so the scorecard can compare members paired on the same questions.
   - **Mechanics.** The key is `OPENROUTER_OWN_API_KEY`, never `OPENROUTER_API_KEY` (llm_route reads that as Metaculus's credits). Effort goes as OpenRouter's own `reasoning` setting, because litellm 1.80.10 refuses `reasoning_effort` for models it doesn't know to reason, Gemini 4 Argon among them. The extras' spend is kept off the Anthropic key's figures and shown on its own. The package's bar of half the forecasts succeeding counts the bot's own forecasts only, so an OpenRouter outage can't fail questions and the extras can't carry a question when the bot's own key is at its limit. A review with two skeptics a finding found that bar, the conditional-question routing, the parsing and the missing-key cases, all fixed before merge.
+  - **GPT's newer version (2026-12-23).** `EXTRA_FORECASTERS` moves from GPT-6.1 Sol to GPT-6.2 Sol, at the same token prices, one forecast a question. On the one MiniBench round where both versions answered from the same research, the new one scored 7.9 points a question more (59 questions, standard error 3.8). In the Test Bot's [run of that day](https://github.com/robcam55/metaculus-bot/actions/runs/51407309451) it answered 10 of 10, at $0.02 each, against $0.04 for the old one. Gemini stays on Gemini 4 Argon. Gemini 4 Carbon has Argon's token prices but wrote 3.6 times as much in that run: $0.46 a forecast against $0.15. One of its ten answers never came, after two tries of eight minutes. The two were level on that MiniBench round (-0.1, 3.8). Google's own API stopped serving Argon on 12-15, but OpenRouter still has it. Beside three Opus 5.6 forecasts the old pair added nothing measurable on 152 past questions (-0.5, 0.7), so a pair is kept as cover for a day when Claude fails or refuses. This is a second change of members in the week of Opus 5.6, an exception to JUDGING.md's rule of one a week. Going back is the variable alone. Claude's proposal; Rob's go-ahead: "Test, then merge" (chat, 2026-12-23), to a summary that named moving both. Claude held Gemini back because that summary said the prices were the same and the run showed three times the cost.
 
   — Claude's 2026-10-30 research into the leading bots; Rob's go-ahead that day in chat ("Let's move forward with these changes").
 - **Prompt and research rules from the leading bots (2026-10-30).** Rob asked for every avenue that might add a few points, ready to back out if it doesn't help. Two research workflows read Metaculus's analyses and nine open-source bots, then put each candidate past two skeptics, one on the evidence and one on the code. Five changes survived, all small and cheap:
@@ -822,20 +824,20 @@ The main architectural choices and the reasons behind them. Each links to where 
   - **Still to come.** Opus 5.6 also answered 91 questions before any of them resolved. They are scored on 2026-12-27 and 2027-01-10 (JUDGING.md rule K).
   - **Tried in the same test and not used.** Maximum effort (+0.6, 1.2), a last Opus 5.6 call that reads all five answers and gives the forecast (+0.3, 0.5), and eleven percentiles in place of six (+0.6, 1.6).
   - **If it refuses.** Opus 5.6's safeguards stop some biology and AI-research prompts that Opus 5.5 answers. If they stopped two of the three forecasts, the question would be lost, GPT's and Gemini's answers with it. So a forecast it refuses is asked of Opus 5.5 with the same settings (`REFUSED_THEN` in `budget.py`). That forecast says so in its first line, and the run page shows a warning. Its "Model:" line still names Opus 5.6, the one that was asked, so the scorecard counts it there. A finished answer that follows a blank reply now counts too; it used to be thrown away.
-  - **Access.** It needs an API account that allows 30-day data retention. Without that every call fails, while the key check, which uses Haiku, stays green. The Test Bot run on this branch that shows it answers: **not run yet. Link it here before merging.**
+  - **Access.** It needs an API account that allows 30-day data retention. Without that every call fails, while the key check, which uses Haiku, stays green. The Test Bot's [run of 2026-12-23](https://github.com/robcam55/metaculus-bot/actions/runs/51407309451), on ten closed questions with nothing posted, shows that it answers. It ran on the branch that also moves the research to Sonnet 5.6. All 30 of its forecasts came back, none refused or cut off, at $0.058 each, against $0.066 for Opus 5.5 before.
   - **Going back.** `BUDGET_TIER=sonnet-3` takes the bot off Opus at once, without a merge. To return to Opus 5.5, put its two ids back in `budget.py` and in the tests that name them, with a setup of its own.
 
-  — Claude's proposal of 2026-12-23, in the review Rob asked for that day in chat ("Now that Opus 5.6 is out, I want to make sure that we are using the most cutting-edge methods to beat the field and make our predictions as accurate as possible"). **Rob's go-ahead for the switch: not given yet. Add his words and the date here before merging.** Claude's choices, not otherwise ratified: asking Opus 5.5 after a refusal, moving the second forecaster along, telling every prompt the opening date, one members table for each version of Opus, the 1.5 points (0 to 3), and rules J and K as changed that day.
+  — Claude's proposal of 2026-12-23, in the review Rob asked for that day in chat ("Now that Opus 5.6 is out, I want to make sure that we are using the most cutting-edge methods to beat the field and make our predictions as accurate as possible"). Rob's go-ahead: "Test, then merge" (chat, 2026-12-23), to a summary that named the test, this change, the opening date, setting aside one change per area a week, and the rules for judging the new models. Claude's reading: that ratifies JUDGING.md rule K. Claude's choices, not otherwise ratified: asking Opus 5.5 after a refusal, moving the second forecaster along, one members table for each version of Opus, the 1.5 points (0 to 3), and rule J as changed that day.
 - **Claude Sonnet 5.6 does the research in place of Sonnet 5.5 (s9).** The panel's web research call runs on `claude-sonnet-5-6`, with the same price ($2 and $10 a million tokens), tools and limits. The cheaper budget tiers and the Cup, which forecast on the same id, move with it.
   - **Evidence.** On 2026-12-23 both models researched the same 24 closed questions, on the bot's brief and its limits of five searches and two pages, in Claude Code. Two graders, who weren't told which report was whose, marked each question's deciding facts. 61% of them were in Sonnet 5.6's reports with a current value, and 53% in Sonnet 5.5's (8 points apart, standard error 6). The rule written beforehand asked only that the new model not be clearly worse. So this shows no loss and doesn't prove a gain. Claude expects about +0.5 points a question (-0.5 to +2).
   - **Effort is now set.** Sonnet 5.5 thinks at `high` when nothing is sent, Sonnet 5.6 at `medium`. So the call sends `high` (`RESEARCH_EFFORT`), with the forecasts' room of 32,000 tokens and 8 minutes. On Metaculus's credits no effort is sent, and it would run at `medium`.
   - **One sentence more in the brief.** It now says that its only tools are `web_search` and `web_fetch`. Of 269 live research calls, 7 ended without a report, and 5 of those had asked for a tool that doesn't exist. The test above ran without that sentence.
-  - **Cost.** $0.27 a question against $0.23 in that test, so expect about 4 cents more than the $0.21 the call costs today.
-  - **Not used: Opus 5.6 for this call.** Its reports held 68%, which is 7 points (5) above Sonnet 5.6 for about 18 cents more. The rule asked for 10.
+  - **Cost.** About 19 cents more a question. In the Test Bot's [run of 2026-12-23](https://github.com/robcam55/metaculus-bot/actions/runs/51407309451) the call cost $0.40 on average, against $0.21 for Sonnet 5.5 live on the same ten questions (standard error of the difference 2 cents). It used all five searches every time, where Sonnet 5.5 used two to five, and wrote three times as much. The test in Claude Code had put the gap at 4 cents. In a month of 170 to 240 questions it is about $32 to $46 more.
+  - **Not used: Opus 5.6 for this call.** In the Claude Code test its reports held 68%, which is 7 points (5) above Sonnet 5.6 for about 18 cents more there. The rule asked for 10.
   - **What it leaves open.** Agents with the second forecaster's instructions had 90% of the same facts. The judges who listed the facts had read those answers, which flatters them, but on the first fact each judge named it was still 98% against 69% for Sonnet 5.5. One call with two pages misses what sits in a data service: weather models, daily tables, betting lines.
   - **Going back.** Put Sonnet 5.5's two ids back in `budget.py` and in the tests that name them, with a setup of its own.
 
-  — Claude's proposal of 2026-12-23, in the same review as the Opus 5.6 entry. **Rob's go-ahead: not given yet. Add his words and the date here before merging.** Claude's choices, not otherwise ratified: the test and its rule, keeping the effort at `high`, the longer time limit, the added sentence, moving the cheaper tiers and the Cup along, the +0.5 points, and JUDGING.md rule L.
+  — Claude's proposal of 2026-12-23, in the same review as the Opus 5.6 entry. Rob said "Test, then merge" that day, to a summary that put the extra cost at about 4 cents. The run then showed 19, so Claude held this change and asked again. **His answer at that cost: not given yet. Add his words and the date here before merging.** Claude's choices, not otherwise ratified: the test and its rule, keeping the effort at `high`, the longer time limit, the added sentence, moving the cheaper tiers and the Cup along, the +0.5 points, and JUDGING.md rule L.
 - **New Claude models flagged daily, never switched to automatically (`model_watch.py`).** Rob asked on 2026-10-28 to evaluate each new Claude release so the bot doesn't fall behind, by auto-update or at least a notice. A notice was chosen over an automatic switch for four reasons. Anthropic's model ids are fixed versions with no "latest" alias. Haiku 5.5 and Sonnet 5.5 each rejected a setting the bot sent, which would have failed every question until fixed. A new tier can cost far more (Fable 5.1 is 2.5 times Opus 5.5). And litellm must know a new model's price before the spend figures work. The check lists models through Anthropic's Models API, which costs nothing, and opens one issue per model released after 2026-10-28. The Test Bot's trial inputs let a new model be tried on bot-testing-area questions, which the rules allow, before a switch. Quality isn't judged by backtests, because a newer model may have seen the outcomes in training. Since 2026-12-23 there is one exception, for questions that opened after its training ended, with a check of what it knows (the Opus 5.6 entry above; Claude's proposal). In [#13](https://github.com/robcam55/metaculus-bot/pull/13).
 
   — Claude's 2026-10-28 health review; Rob's go-ahead that day, built in [#13](https://github.com/robcam55/metaculus-bot/pull/13).
