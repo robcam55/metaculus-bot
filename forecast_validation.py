@@ -6,15 +6,21 @@ other forecasts. None means a complete, checkable variant can use the parser.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Iterator
 
+import budget
 import forecast_guards as guards
+import litellm
 import spend
 from forecasting_tools import DatePercentile, GeneralLlm, Percentile, PredictedOptionList
+
+
+logger = logging.getLogger(__name__)
 
 
 class NoReply(ValueError):
@@ -22,11 +28,18 @@ class NoReply(ValueError):
 
 
 @contextmanager
-def completed_reply(role: str) -> Iterator[None]:
-    """Check after invocation so a cutoff doesn't trigger a new model retry loop."""
+def completed_reply(role: str, seen: list[str] | None = None) -> Iterator[None]:
+    """Check after invocation so a cutoff doesn't trigger a new model retry loop. `seen` gets
+    the stop reasons too, also when the invocation itself raised."""
     with spend.capture_stops() as stops:
-        yield
-    for reason in stops:
+        try:
+            yield
+        finally:
+            if seen is not None:
+                seen += stops
+    # A forecast is its last reply. The library asks again after a blank one, so a blank refusal
+    # or cutoff can come before a finished answer, and doesn't spoil it
+    for reason in stops[-1:] if role == "forecast" else stops:
         if reason.lower() in {
             "length", "max_tokens", "max_output_tokens", "pause_turn", "refusal",
             "tool_calls", "function_call", "content_filter", "safety", "error", "incomplete",
@@ -35,7 +48,28 @@ def completed_reply(role: str) -> Iterator[None]:
 
 
 async def invoke(forecaster: GeneralLlm, prompt: str) -> str:
-    with completed_reply("forecast"):
+    """The forecaster's finished reply. A forecast it refused is asked of budget.REFUSED_THEN's
+    model with the same settings, and that reply starts by saying so: the "Model:" line and the
+    scorecard still name the model that was asked first."""
+    stops: list[str] = []
+    try:
+        return await _invoke(forecaster, prompt, stops)
+    except Exception as e:
+        older = budget.REFUSED_THEN.get(getattr(forecaster, "model", ""))
+        # OpenRouter's stop reasons have "content_filter" and no "refusal"; one can come as an error too
+        refused = stops[-1:] in (["refusal"], ["content_filter"]) or isinstance(e, litellm.ContentPolicyViolationError)
+        if older is None or not refused:
+            raise
+    asked, stand_in = forecaster.model.split("/")[-1], older.split("/")[-1]
+    logger.warning(f"{forecaster.model} refused this forecast; {older} answers in its place")
+    print(f"::warning title=Forecast refused::{asked} refused a forecast, so {stand_in} was asked for it")
+    settings = {k: v for k, v in forecaster.litellm_kwargs.items() if k != "model"}
+    reply = await _invoke(GeneralLlm(model=older, allowed_tries=forecaster.allowed_tries, **settings), prompt)
+    return f"({asked} refused this question, so {stand_in} wrote this forecast.)\n\n{reply}"
+
+
+async def _invoke(forecaster: GeneralLlm, prompt: str, seen: list[str] | None = None) -> str:
+    with completed_reply("forecast", seen):
         reply = await forecaster.invoke(prompt)
     if not isinstance(reply, str) or not reply.strip():
         raise NoReply("Empty forecast reply")

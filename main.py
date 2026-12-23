@@ -166,22 +166,22 @@ FALL_2026_METACULUS_CUP_ID = 33108  # https://www.metaculus.com/tournament/metac
 # minutes and pick up the rest.
 MAX_QUESTIONS_PER_RUN = 25
 
-# litellm caps an Anthropic reply at 4,096 tokens unless told otherwise, and Opus 5.5,
+# litellm caps an Anthropic reply at 4,096 tokens unless told otherwise, and Opus 5.6,
 # Sonnet 5.5 and Haiku 5.5 think on every request, inside that cap. OpenRouter sets its own.
 ANTHROPIC_MAX_TOKENS = 16000
 # The forecasters on Rob's key think at "high" effort (FORECASTER_EFFORT), so they get
 # more room: a reply that spends the whole cap thinking comes back empty and is retried
 ANTHROPIC_FORECAST_MAX_TOKENS = 32000
-# Opus 5.5 thinks at "medium" when no effort is sent, a level below Opus 5's default. In
+# Opus 5.6 thinks at "medium" when no effort is sent, as 5.5 did. In
 # Metaculus's Spring 2026 analysis, high-effort versions beat their standard-effort twins
 # in 8 of 8 model pairs, though most of those pairs compared no thinking with thinking.
 # The forecasts are about $0.05 of a question's $0.60. litellm 1.80.10 passes Anthropic's
 # output_config through (and accepts only low, medium and high); its reasoning_effort would
-# send a thinking budget, which Opus 5.5 rejects.
+# send a thinking budget, which Opus 5.6 rejects.
 FORECASTER_EFFORTS = ("low", "medium", "high")
 DEFAULT_FORECASTER_EFFORT = "high"
 # The models on each route, from budget.py: the newest Sonnet and Haiku (2026-10), with
-# Opus 5.5 from the pacing tiers. Haiku 5.5 parses at a tenth of Haiku 4.5's price, at low
+# Opus 5.6 from the pacing tiers. Haiku 5.5 parses at a tenth of Haiku 4.5's price, at low
 # effort: thinking counts against its reply cap, and copying numbers out of a forecast
 # needs little of it. It rejects a temperature other than the default, which Haiku 4.5
 # (PARSER_MODEL can still pick it) ran at 0.
@@ -939,7 +939,7 @@ def build_llms(
     route: str | None, tier: budget.Tier | None = None
 ) -> dict[str, str | GeneralLlm | None]:
     """The bot's models on one route. A pacing tier picks the forecaster on either route:
-    on Metaculus's OpenRouter credits (Opus 5.5 without one), and on Rob's own Anthropic
+    on Metaculus's OpenRouter credits (Opus 5.6 without one), and on Rob's own Anthropic
     key once the credits run out. Without a tier (the Metaculus Cup) a personal key runs
     Sonnet 5.5, or FORECASTER_MODEL. Haiku 5.5 parses on both; PARSER_MODEL overrides it."""
     defaults = dict(ForecastBot._llm_config_defaults())
@@ -967,7 +967,7 @@ def build_llms(
             thinking["output_config"] = {"effort": effort}
     defaults["default"] = GeneralLlm(
         model=forecaster,
-        # Opus 5.5, Sonnet 5.5 and Haiku 5.5 reject sampling parameters: send none
+        # Opus 5.6, Sonnet 5.5 and Haiku 5.5 reject sampling parameters: send none
         temperature=None,
         # more thinking takes longer: up to 8 minutes on Anthropic's API, not streamed.
         # Kept short of 10 so a dropped connection and its one retry stay well inside the
@@ -1042,7 +1042,7 @@ class RcForecastBot(ForecastBot):
     Metaculus's template bot. Changes from the template:
     - Claude models, paid by Metaculus's donated credits (OPENROUTER_API_KEY) before a
       personal key (ANTHROPIC_API_KEY). On the donated credits, budget.py paces spending:
-      each run reads the key's balance and picks Opus 5.5 or Sonnet 5.5 and the number of
+      each run reads the key's balance and picks Opus 5.6 or Sonnet 5.5 and the number of
       predictions per tournament, MiniBench never below FutureEval. Rob's own key runs
       the same tiers once the credits can't pay, or with no OpenRouter key; only the
       Metaculus Cup's runs Sonnet 5.5 unpaced. Haiku 5.5 parses; PARSER_MODEL overrides it.

@@ -1,6 +1,8 @@
 """Offline forecast and parser checks. All model responses are local fixtures."""
 
 import asyncio
+import contextlib
+import io
 import os
 import sys
 import unittest
@@ -63,6 +65,74 @@ class CompletionTests(unittest.TestCase):
                 self.assertNotIsInstance(caught.exception, fv.NoReply)
         with fv.completed_reply("parser"):
             asyncio.run(reply("stop"))
+
+    def test_a_refused_forecast_goes_to_the_older_opus_and_says_so(self):
+        new, old = "anthropic/claude-opus-5-6", "anthropic/claude-opus-5-5"
+        said = "Probability: 40%"
+        note = "(claude-opus-5-6 refused this question, so claude-opus-5-5 wrote this forecast.)\n\n"
+
+        page = io.StringIO()  # GitHub would show this test's warnings on the pull request
+
+        def ask(model, replies, tries=1):
+            """`replies`: what each model does on each call, a (text, stop reason) or an error."""
+            asked, left = [], {name: list(found) for name, found in replies.items()}
+
+            async def reply(**kwargs):
+                asked.append(kwargs)
+                found = left[kwargs["model"]].pop(0)
+                if isinstance(found, Exception):
+                    raise found
+                return litellm.ModelResponse(choices=[{
+                    "message": {"role": "assistant", "content": found[0]}, "finish_reason": found[1], "index": 0,
+                }])  # fmt: skip
+
+            llm = GeneralLlm(model=model, api_key="fake", allowed_tries=tries, max_tokens=32000, reasoning_effort="high")
+            fakes = patch.object(general_llm, "acompletion", spend.metered(reply)), patch("asyncio.sleep", AsyncMock())
+            with fakes[0], fakes[1], contextlib.redirect_stdout(page):
+                try:
+                    return asyncio.run(fv.invoke(llm, "prompt")), asked
+                except Exception as e:
+                    return e, asked
+
+        with self.assertLogs("forecast_validation", "WARNING") as logged:
+            answer, asked = ask(new, {new: [("I can't help", "refusal")], old: [(said, "stop")]})
+        self.assertEqual(answer, note + said)
+        self.assertEqual(fv.binary_probability(answer), 0.4)  # the note is never read as an answer
+        self.assertIn(f"{new} refused this forecast; {old} answers in its place", logged.output[0])
+        self.assertIn("::warning title=Forecast refused::claude-opus-5-6 refused a forecast", page.getvalue())
+        self.assertEqual([a["model"] for a in asked], [new, old])
+        same = [{k: v for k, v in a.items() if k != "model"} for a in asked]
+        self.assertEqual(same[0], same[1])  # the key, the effort and the room for an answer go along
+        self.assertEqual(same[1]["reasoning_effort"], "high")
+        for names, rows in ((["Yes, by May", "No"], "Yes, by May: 30%\nNo: 70%"), (None, "Percentile 10: 5\nPercentile 90: 9")):
+            text = note + rows
+            self.assertEqual(fv.options(text, names).to_dict()["No"] if names else fv.percentile_block(text), 0.7 if names else rows)
+        # a blank refusal is asked again by the library, and whatever comes last counts
+        answer, asked = ask(new, {new: [("", "refusal"), (said, "stop")]}, tries=2)
+        self.assertEqual((answer, len(asked)), (said, 2))
+        # it can come as an error too, or under OpenRouter's name for it
+        blocked = litellm.ContentPolicyViolationError("Output blocked", new, "anthropic")
+        router = [f"openrouter/anthropic/claude-opus-5.{n}" for n in (6, 5)]
+        for replies, tries, models in (
+            ({new: [("", "refusal")] * 2, old: [(said, "stop")]}, 2, [new, new, old]),
+            ({new: [blocked], old: [(said, "stop")]}, 1, [new, old]),
+            ({router[0]: [("no", "content_filter")], router[1]: [(said, "stop")]}, 1, router),
+        ):
+            with self.subTest(models=models), self.assertLogs("forecast_validation", "WARNING"):
+                answer, asked = ask(models[0], replies, tries)
+                self.assertTrue(str(answer).endswith("wrote this forecast.)\n\n" + said), answer)
+                self.assertEqual([a["model"] for a in asked], models)
+        # both refuse: the forecast is lost
+        with self.assertLogs("forecast_validation", "WARNING"):
+            answer, asked = ask(new, {new: [("no", "refusal")], old: [("no", "refusal")]})
+        self.assertIsInstance(answer, fv.NoReply)
+        self.assertEqual([a["model"] for a in asked], [new, old])
+        # a cutoff isn't a refusal, and no other model has a stand-in
+        for model, stop in ((new, "length"), (old, "refusal"), ("openrouter/openai/gpt-6.1-sol", "refusal")):
+            with self.subTest(model=model, stop=stop):
+                answer, asked = ask(model, {model: [("no", stop)]})
+                self.assertIsInstance(answer, fv.NoReply)
+                self.assertEqual([a["model"] for a in asked], [model])
 
     def test_a_model_that_said_nothing_is_told_from_one_that_was_misread(self):
         async def ask(reply):

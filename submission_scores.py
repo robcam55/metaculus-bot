@@ -325,8 +325,9 @@ def report(questions: list[dict], records: list[dict]) -> list[str]:
             except _BAD_DATA:
                 skipped["invalid alternative"] += 1
                 continue
+            beside = next((m for m in r.get("models") or [] if "claude-opus" in m and m != model), None)
             for key in keys:
-                changes[(*key, model)].append(gain)
+                changes[(*key, f"{model}, beside {beside}" if beside else model)].append(gain)
 
     lines = [
         "### Confirmed submissions", "",

@@ -29,14 +29,21 @@ KEY_URL = "https://openrouter.ai/api/v1/key"
 # The bot's Claude models, in OpenRouter's ids: Opus forecasts, Sonnet researches (and
 # forecasts on the cheaper tiers and the Metaculus Cup), Haiku parses. model_watch.py
 # reads them here to notice newer releases; a switch changes them here
-OPUS = "openrouter/anthropic/claude-opus-5.5"
+OPUS = "openrouter/anthropic/claude-opus-5.6"
 SONNET = "openrouter/anthropic/claude-sonnet-5.5"
 HAIKU = "openrouter/anthropic/claude-haiku-5.5"
 # The same models on Rob's own Anthropic key, in litellm's ids for Anthropic's API
 ANTHROPIC_IDS = {
-    OPUS: "anthropic/claude-opus-5-5",
+    OPUS: "anthropic/claude-opus-5-6",
     SONNET: "anthropic/claude-sonnet-5-5",
     HAIKU: "anthropic/claude-haiku-5-5",
+}
+# Opus 5.6's safeguards stop some prompts that Opus 5.5 answers (some biology and AI-research
+# questions), and asking it again usually ends the same way (Anthropic's page on refusals).
+# So a forecast it refuses goes to the older model (forecast_validation.invoke)
+REFUSED_THEN = {
+    ANTHROPIC_IDS[OPUS]: "anthropic/claude-opus-5-5",
+    OPUS: "openrouter/anthropic/claude-opus-5.5",
 }
 
 

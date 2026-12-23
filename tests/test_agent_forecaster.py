@@ -26,7 +26,7 @@ import spend
 from fake_anthropic import USAGE, FakeAnthropic, code, error, fetch, link, reply, search, text, thinking
 
 guards.install()
-OPUS = "anthropic/claude-opus-5-5"
+OPUS = "anthropic/claude-opus-5-6"
 
 
 def binary(**more):
@@ -98,7 +98,7 @@ class Conversation(unittest.TestCase):
             self.assertEqual({k: v for k, v in body.items() if k not in ("messages", "container")},
                              {k: v for k, v in one.items() if k != "messages"})
         self.assertEqual((one["system"], one["tools"]), (af.instructions(False), af.tools(False)))
-        self.assertEqual(one["model"], "claude-opus-5-5")
+        self.assertEqual(one["model"], "claude-opus-5-6")
         self.assertEqual(one["output_config"], {"effort": "high"})
         self.assertNotIn("thinking", one)
         self.assertNotIn("tool_choice", one)
@@ -507,8 +507,8 @@ class Prices(unittest.TestCase):
         import litellm
 
         prices = {"input_cost_per_token": 4e-6, "output_cost_per_token": 20e-6}
-        with mock.patch.dict(litellm.model_cost, {"claude-opus-5-5": prices, "claude-sonnet-5": prices}):
-            for model, cost in (("claude-opus-5-5", 0.20), ("claude-sonnet-5", 0.40)):
+        with mock.patch.dict(litellm.model_cost, {"claude-opus-5-6": prices, "claude-sonnet-5": prices}):
+            for model, cost in (("claude-opus-5-6", 0.20), ("claude-sonnet-5", 0.40)):
                 self.assertAlmostEqual(spend._anthropic_tokens(f"anthropic/{model}", 10**6, 0, 10**6, 0), cost)
 
 
@@ -873,10 +873,10 @@ class Documents(unittest.TestCase):
         self.assertEqual(scorecard.setup(blended), "s7")
         # The posted average isn't the panel's aggregate, so it has no part in rule D's rows
         told = "\n".join(scorecard.members([plain]))
-        self.assertIn("| Posted aggregate − anthropic/claude-opus-5.5-only aggregate | 1 |", told)
+        self.assertIn("| Posted aggregate − anthropic/claude-opus-5.6-only aggregate | 1 |", told)
         both = "\n".join(scorecard.members([plain, blended]))
-        self.assertIn("| Posted aggregate − anthropic/claude-opus-5.5-only aggregate | 1 |", both)
-        self.assertIn("| openai/gpt-6.1-sol − anthropic/claude-opus-5.5 | 2 |", both)
+        self.assertIn("| Posted aggregate − anthropic/claude-opus-5.6-only aggregate | 1 |", both)
+        self.assertIn("| openai/gpt-6.1-sol − anthropic/claude-opus-5.6 | 2 |", both)
         self.assertNotIn("-agent", both)
         # Nor in what rules A and B compare, which are about the panel's changes
         self.assertIn("- s4 on: MiniBench 1 at", "\n".join(scorecard.rule_a([plain, blended])))

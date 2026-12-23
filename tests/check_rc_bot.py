@@ -150,7 +150,7 @@ def fixed_anthropic_prices():
 
     # input, output, cache read, cache write (5 minutes), per token
     rows = {
-        "claude-opus-5-5": (4e-06, 2e-05, 2e-07, 5e-06),
+        "claude-opus-5-6": (4e-06, 2e-05, 2e-07, 5e-06),
         "claude-sonnet-5": (2e-06, 1e-05, 2e-07, 2.5e-06),
         "claude-sonnet-5-5": (2e-06, 1e-05, 2e-07, 2.5e-06),
         "claude-haiku-4-5": (1e-06, 5e-06, 1e-07, 1.25e-06),
@@ -227,7 +227,7 @@ def check_routing() -> None:
     with env(OPENROUTER_API_KEY="x", ASKNEWS_CLIENT_ID="x", ASKNEWS_SECRET="y"):
         d = main.RcForecastBot._llm_config_defaults()
         # donated credits run the stronger model
-        assert model_of(d["default"]) == "openrouter/anthropic/claude-opus-5.5"
+        assert model_of(d["default"]) == "openrouter/anthropic/claude-opus-5.6"
         assert d["default"].litellm_kwargs["temperature"] is None
         assert model_of(d["parser"]) == "openrouter/anthropic/claude-haiku-5.5"
         assert d["parser"].litellm_kwargs["temperature"] is None
@@ -262,7 +262,7 @@ def check_routing() -> None:
     with env(ANTHROPIC_API_KEY="x", OPENROUTER_API_KEY="y", ASKNEWS_API_KEY="z"):
         assert main.llm_route() == "openrouter"
         d = main.RcForecastBot._llm_config_defaults()
-        assert model_of(d["default"]) == "openrouter/anthropic/claude-opus-5.5"
+        assert model_of(d["default"]) == "openrouter/anthropic/claude-opus-5.6"
         # the personal route (Metaculus Cup, and Rob's key once the credits run out) never
         # touches the OpenRouter key: its searcher calls Anthropic's web search itself
         d = main.build_llms("anthropic")
@@ -286,7 +286,7 @@ def check_routing() -> None:
     # and on Rob's own key, in Anthropic's ids; FORECASTER_MODEL doesn't override a tier
     with env(ANTHROPIC_API_KEY="x", FORECASTER_MODEL="anthropic/some-other-model"):
         d = main.build_llms("anthropic", budget.TIERS["opus-3"])
-        assert model_of(d["default"]) == "anthropic/claude-opus-5-5", d["default"]
+        assert model_of(d["default"]) == "anthropic/claude-opus-5-6", d["default"]
         assert d["default"].litellm_kwargs["max_tokens"] == main.ANTHROPIC_FORECAST_MAX_TOKENS
         assert d["default"].litellm_kwargs["output_config"] == {"effort": "high"}
         d = main.build_llms("anthropic", budget.TIERS["sonnet-1"])
@@ -809,7 +809,7 @@ def check_run_loop() -> None:
 def check_own_key() -> None:
     """Rob's own Anthropic key takes over under the floor (his choice of 2026-10-11)."""
     fe_id = main.FALL_2026_FUTUREEVAL_ID
-    opus_own = "anthropic/claude-opus-5-5"
+    opus_own = "anthropic/claude-opus-5-6"
     questions = {
         fe_id: [open_question(1, 2), open_question(2, 1)],
         "minibench": [open_question(4, 50)],
@@ -1715,7 +1715,8 @@ def check_model_watch() -> None:
                 "created_at": f"{released}T00:00:00Z"}  # fmt: skip
 
     in_use = [
-        model("claude-opus-5-5", "2026-08-12"),
+        model("claude-opus-5-6", "2026-12-21"),  # in use, so not news, though later than the review
+        model("claude-opus-5-5", "2026-09-22"),  # answers what Opus 5.6 refuses
         model("claude-sonnet-5-5", "2026-09-30"),
         model("claude-haiku-5-5", "2026-10-14"),
         model("claude-fable-5-1", "2026-10-02"),
@@ -1729,29 +1730,29 @@ def check_model_watch() -> None:
             # nothing released since the review: no issue
             pages[:] = [{"data": in_use, "has_more": False, "last_id": "claude-opus-4-8"}]
             lines = model_watch.check()
-            assert lines == ["Claude models: nothing new since 2026-10-28 (5 listed)."], lines
+            assert lines == ["Claude models: nothing new since 2026-10-28 (6 listed)."], lines
             assert raised == [] and asked == [{"limit": 1000}], (raised, asked)
             # a new Opus on the second page, and a new line: one issue each, by role
             asked.clear()
             pages[:] = [
                 {"data": in_use[:3], "has_more": True, "last_id": "claude-haiku-5-5"},
-                {"data": [*in_use[3:], model("claude-opus-5-6", "2026-11-19", "Claude Opus 5.6"),
+                {"data": [*in_use[3:], model("claude-opus-5-7", "2026-11-19", "Claude Opus 5.7"),
                           model("claude-vellum-1", "2026-12-02")], "has_more": False},
             ]  # fmt: skip
             lines = model_watch.check()
             assert asked[1] == {"limit": 1000, "after_id": "claude-haiku-5-5"}, asked
             titles = [t for t, _, _ in raised]
             assert titles == [
-                "New Claude model to evaluate: Claude Opus 5.6 (claude-opus-5-6)",
+                "New Claude model to evaluate: Claude Opus 5.7 (claude-opus-5-7)",
                 "New Claude model to evaluate: claude-vellum-1 (claude-vellum-1)",
             ], titles
             opus_body, other_body = raised[0][1], raised[1][1]
             assert "runs for forecasts" in opus_body, opus_body
-            assert "`anthropic/claude-opus-5-6` as the forecaster model" in opus_body
+            assert "`anthropic/claude-opus-5-7` as the forecaster model" in opus_body
             assert "own-key" in opus_body and "never tournament questions" in opus_body
-            assert "weigh it against Opus 5.5" in other_body, other_body
+            assert "weigh it against Opus 5.6" in other_body, other_body
             assert all(kw == {} for _, _, kw in raised), raised  # once ever, closed or not
-            assert lines[0] == "Claude models: new, `claude-opus-5-6` (2026-11-19); opened an issue.", lines
+            assert lines[0] == "Claude models: new, `claude-opus-5-7` (2026-11-19); opened an issue.", lines
             # a model the bot runs drops off the list: an issue, before any new-model one
             asked.clear()
             raised.clear()
@@ -1760,6 +1761,12 @@ def check_model_watch() -> None:
             assert [t for t, _, _ in raised] == ["Claude model no longer offered: claude-haiku-5-5"]
             assert "parsing" in raised[0][1] and "fails" in raised[0][1], raised
             assert lines == ["Claude models: `anthropic/claude-haiku-5-5` is no longer listed; opened an issue."], lines
+            # so does the older Opus, which answers what the newer one refuses
+            asked.clear()
+            raised.clear()
+            pages[:] = [{"data": [m for m in in_use if m["id"] != "claude-opus-5-5"]}]
+            assert model_watch.check() == ["Claude models: `anthropic/claude-opus-5-5` is no longer listed; opened an issue."]
+            assert "the forecasts that claude-opus-5-6 refuses" in raised[0][1], raised
             # an empty or failed list is never read as every model gone
             raised.clear()
             asked.clear()
@@ -1785,7 +1792,7 @@ def check_model_tags() -> None:
     from forecasting_tools.data_models.multiple_choice_report import MultipleChoiceReport
     from forecasting_tools.data_models.forecast_report import ResearchWithPredictions
 
-    opus = "anthropic/claude-opus-5-5"
+    opus = "anthropic/claude-opus-5-6"
     tagged = main.with_model(opus, "Step (a)...\nProbability: 34%")
     assert tagged.startswith(f"Model: {opus}\n\n") and main.model_of_reasoning(tagged) == opus
     assert main.model_of_reasoning("Step (a)... Model: x") is None
@@ -1839,7 +1846,7 @@ def check_model_tags() -> None:
 def check_extra_forecasters() -> None:
     """A second model family on Rob's own OpenRouter key: off by default, the last forecasts
     of each report, OpenRouter's own reasoning setting, and its spend kept apart."""
-    sol, argon, opus = "openrouter/openai/gpt-6.1-sol", "openrouter/google/gemini-4-argon", "anthropic/claude-opus-5-5"
+    sol, argon, opus = "openrouter/openai/gpt-6.1-sol", "openrouter/google/gemini-4-argon", "anthropic/claude-opus-5-6"
     own = {"OPENROUTER_OWN_API_KEY": "sk-or-own-fake"}
     with env(ANTHROPIC_API_KEY="x"):
         assert main.extra_forecaster_models() == [] and main.build_extra_forecasters() == []
@@ -1851,7 +1858,7 @@ def check_extra_forecasters() -> None:
     with env(EXTRA_FORECASTERS=f"{sol}:2"):
         assert main.extra_forecaster_models() == [] and main.requested_extras() == f"{sol}:2"
     # mistyped: the run stops at startup
-    for bad in ("anthropic/claude-opus-5-5:2", f"{sol}:0", f"{sol}:6", f"{sol}: 2", f"{sol} x2", "openrouter/sol"):
+    for bad in ("anthropic/claude-opus-5-6:2", f"{sol}:0", f"{sol}:6", f"{sol}: 2", f"{sol} x2", "openrouter/sol"):
         with env(EXTRA_FORECASTERS=bad, **own):
             try:
                 main.extra_forecaster_models()
@@ -2355,7 +2362,7 @@ def check_scorecard() -> None:
 
     def run(forecasters, at="2026-10-31T12:00:05.0Z", posted="2026-10-31T12:00:01.0Z"):
         return {"forecast_time": posted, "traces": [{"run_time": at, "forecasters": forecasters}]}
-    opus, gpt = "anthropic/claude-opus-5-5", "openrouter/openai/gpt-6.1-sol"
+    opus, gpt = "anthropic/claude-opus-5-6", "openrouter/openai/gpt-6.1-sol"
     q1 = {**binary(0.7, "yes", 4.0), **run([tagged(60.0, opus), tagged(70.0, opus), tagged(80.0, gpt)])}  # fmt: skip
     q2 = {**binary(0.2, "no", 2.0), **run([tagged(10.0, opus), tagged(30.0, opus), tagged(20.0, gpt)])}  # fmt: skip
     old = {**binary(0.5, "yes", 0.0), **run([{"prediction": "40.0%"}, {"prediction": "60.0%"}])}  # fmt: skip
@@ -2385,12 +2392,12 @@ def check_scorecard() -> None:
         100 * ln(0.8) - 100 * ln(0.8),
         100 * ln(0.4) - 100 * ln(0.5),
     ]
-    assert f"| Posted aggregate − anthropic/claude-opus-5.5-only aggregate | 3 | {scorecard._mean_se(alone)} |" in text, (text, alone)
+    assert f"| Posted aggregate − anthropic/claude-opus-5.6-only aggregate | 3 | {scorecard._mean_se(alone)} |" in text, (text, alone)
     assert "s4 on |" not in text, text
     official = statistics.mean((4.0, 2.0, -10.0))
     assert (
         f"On the 3 scored questions with other models' forecasts, the official spot peer score averaged {official:+.1f}."
-        f" From anthropic/claude-opus-5.5's forecasts alone it would have averaged about {official - statistics.mean(alone):+.1f}:"
+        f" From anthropic/claude-opus-5.6's forecasts alone it would have averaged about {official - statistics.mean(alone):+.1f}:"
     ) in text, text
     # four forecasts of one model combine by the trimmed mean, as main.py's aggregation does
     assert abs(scorecard._own_aggregate_points(q1, [0.1, 0.6, 0.7, 0.9]) - 100 * ln(0.65)) < 1e-9
@@ -2399,14 +2406,30 @@ def check_scorecard() -> None:
         100 * ln(0.8) - statistics.mean(100 * ln(x) for x in (0.9, 0.7)),
         100 * ln(0.3) - 100 * ln(0.5),
     ]
-    # one name per model on either route (openrouter/ dropped, claude-opus-5-5 as 5.5)
-    assert f"| openai/gpt-6.1-sol − anthropic/claude-opus-5.5 | 3 | {scorecard._mean_se(diffs)} |" in text, (text, diffs)
+    # one name per model on either route (openrouter/ dropped, claude-opus-5-6 as 5.6)
+    assert f"| openai/gpt-6.1-sol − anthropic/claude-opus-5.6 | 3 | {scorecard._mean_se(diffs)} |" in text, (text, diffs)
     # one family so far: said so, no comparison row; Opus on either route is one model
-    assert "One model so far (anthropic/claude-opus-5.5)" in "\n".join(scorecard.members([
-        {**q1, **run([tagged(60.0, opus), tagged(70.0, "openrouter/anthropic/claude-opus-5.5")])}]))  # fmt: skip
+    assert "One model so far (anthropic/claude-opus-5.6)" in "\n".join(scorecard.members([
+        {**q1, **run([tagged(60.0, opus), tagged(70.0, "openrouter/anthropic/claude-opus-5.6")])}]))  # fmt: skip
     # two models that never share a question: said so
     assert "no questions in common" in "\n".join(scorecard.members([
         {**q1, **run([tagged(60.0, opus)])}, {**q2, **run([tagged(20.0, gpt)])}]))  # fmt: skip
+    # when the panel's Opus changes, each version gets a table of its own: an outside model is
+    # judged against the Opus it forecast beside. Questions with no Opus named stand apart
+    older = "anthropic/claude-opus-5-5"
+    q3 = {**binary(0.7, "yes", 4.0), **run([tagged(50.0, older), tagged(50.0, older), tagged(80.0, gpt)])}  # fmt: skip
+    cup = {**binary(0.6, "yes", 1.0), **run([tagged(60.0, "anthropic/claude-sonnet-5-5"), tagged(70.0, gpt)])}  # fmt: skip
+    assert "no named Opus" not in "\n".join(scorecard.members([q3, q1, q2]))
+    text = "\n".join(scorecard.members([q3, old, q1, cup, q2]))
+    first, second = text.split("**Questions anthropic/claude-opus-5.6 forecast**")
+    second, rest = second.split("**Questions with no named Opus forecast**")
+    assert first.startswith("**Questions anthropic/claude-opus-5.5 forecast**"), text
+    assert f"| openai/gpt-6.1-sol − anthropic/claude-opus-5.5 | 1 | {scorecard._mean_se([100 * ln(0.8) - 100 * ln(0.5)])} |" in first, text  # fmt: skip
+    assert f"| openai/gpt-6.1-sol − anthropic/claude-opus-5.6 | 2 | {scorecard._mean_se(diffs[:2])} |" in second, text
+    assert "Aggregate − average member, one model's forecasts | 1 |" in rest, text
+    assert "one model's forecasts" not in first + second and "claude-opus" not in rest, text
+    assert "| openai/gpt-6.1-sol − anthropic/claude-sonnet-5.5 | 1 |" in rest and "sonnet" not in first + second, text
+    assert "claude-opus-5.6" not in first and "claude-opus-5.5" not in second, text
     # a later run's forecast (the Cup, the Test Bot) isn't scored against an earlier run's
     # members; the members still count for the models
     later = {**q1, **run([tagged(30.0, opus), tagged(30.0, opus)], posted="2026-11-02T09:00:00Z")}
@@ -2852,7 +2875,7 @@ def check_short_answers() -> None:
             said = iter(replies)
 
             def llm(name, kind="llm", said=said):
-                forecaster = FakeLlm(model="anthropic/claude-opus-5-5")
+                forecaster = FakeLlm(model="anthropic/claude-opus-5-6")
 
                 async def answer(prompt, system_prompt=None):
                     return "\n".join(f"Percentile {level*100:g}: {value}"
@@ -3206,11 +3229,11 @@ def check_own_key_research() -> None:
             replies.clear()
             llm.allowed_tries = 1
 
-            # an Opus 5.5 forecast: effort high in output_config, the larger reply cap, no
-            # thinking budget or sampling parameters (Opus 5.5 rejects both)
+            # an Opus 5.6 forecast: effort high in output_config, the larger reply cap, no
+            # thinking budget or sampling parameters (Opus 5.6 rejects both)
             sent.clear()
             replies.append({
-                "id": "msg_fake", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
+                "id": "msg_fake", "type": "message", "role": "assistant", "model": "claude-opus-5-6",
                 "content": [{"type": "thinking", "thinking": "", "signature": "sig"},
                             {"type": "text", "text": "Probability: 35%"}],
                 "stop_reason": "end_turn", "stop_sequence": None,
@@ -3219,7 +3242,7 @@ def check_own_key_research() -> None:
             forecaster = main.build_llms("anthropic", budget.TIERS["opus-3"])["default"]
             assert asyncio.run(forecaster.invoke("Forecast this.")) == "Probability: 35%"
             body = sent[0]["body"]
-            assert body["model"] == "claude-opus-5-5" and body["output_config"] == {"effort": "high"}, body  # fmt: skip
+            assert body["model"] == "claude-opus-5-6" and body["output_config"] == {"effort": "high"}, body  # fmt: skip
             assert body["max_tokens"] == main.ANTHROPIC_FORECAST_MAX_TOKENS, body
             for absent in ("thinking", "temperature", "top_p", "reasoning_effort"):
                 assert absent not in body, (absent, body)
@@ -4481,8 +4504,8 @@ def check_spend() -> None:
     # list prices are OpenRouter's, by its ids, for Anthropic's own API names too
     oid = spend.openrouter_id
     assert oid("openrouter/anthropic/claude-sonnet-5:online") == "anthropic/claude-sonnet-5"
-    assert oid("openrouter/anthropic/claude-opus-5.5") == "anthropic/claude-opus-5.5"
-    assert oid("anthropic/claude-opus-5-5") == "anthropic/claude-opus-5.5"
+    assert oid("openrouter/anthropic/claude-opus-5.6") == "anthropic/claude-opus-5.6"
+    assert oid("anthropic/claude-opus-5-6") == "anthropic/claude-opus-5.6"
     assert oid("anthropic/claude-haiku-4-5") == "anthropic/claude-haiku-4.5"
     assert oid("claude-haiku-4-5-20251001") == "anthropic/claude-haiku-4.5"
     assert oid("anthropic/claude-sonnet-5") == "anthropic/claude-sonnet-5"
@@ -4509,7 +4532,7 @@ def _spend_look_up() -> None:
                 "pricing": {"prompt": "0.000002", "completion": "0.00001", "web_search": "0.01"},
             },
             {
-                "id": "anthropic/claude-opus-5.5",
+                "id": "anthropic/claude-opus-5.6",
                 "pricing": {"prompt": "0.000004", "completion": "0.00002", "web_search": "0.01"},
             },
         ]
@@ -4573,7 +4596,7 @@ def _spend_look_up() -> None:
         # tokens, one search): litellm's token prices plus the search fee, nothing fetched
         own = spend.Ledger()
         own_response = FakeResponse(generation="msg_2", searches=1)
-        own.calls.append(spend.call_from_response("anthropic/claude-opus-5-5", own_response))
+        own.calls.append(spend.call_from_response("anthropic/claude-opus-5-6", own_response))
         seen.clear()
         own.look_up("", sleep=sleeps.append)
         assert seen == [], seen
@@ -4587,7 +4610,7 @@ def _spend_look_up() -> None:
         litellm.cost_per_token = lambda **kwargs: (_ for _ in ()).throw(ValueError("unpriced"))
         try:
             own = spend.Ledger()
-            own.calls.append(spend.call_from_response("anthropic/claude-opus-5-5", own_response))
+            own.calls.append(spend.call_from_response("anthropic/claude-opus-5-6", own_response))
         finally:
             litellm.cost_per_token = real_cost_per_token
         seen.clear()
@@ -4686,7 +4709,7 @@ def _spend_stop_reason() -> None:
         with spend.collecting() as ledger:
             with spend.tagged(question="https://example.invalid/q/3", part="forecast 2"):
                 spend.record_response("openrouter/google/gemini-4-argon", reply("length"))
-                spend.record_response("anthropic/claude-opus-5-5", reply("stop"))
+                spend.record_response("anthropic/claude-opus-5-6", reply("stop"))
             with spend.tagged(question="https://example.invalid/q/3", part="parsing"):
                 spend.record_response("anthropic/claude-haiku-5-5", FakeResponse(cost=0.01))
             with spend.tagged(question="https://example.invalid/q/3", part="research: x"):

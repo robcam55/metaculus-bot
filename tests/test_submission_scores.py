@@ -164,6 +164,18 @@ class ScoreTests(unittest.TestCase):
             self.assertIn("Matched 1 of 1", "\n".join(lines))
             self.assertNotIn("**Marginal contribution by model**", lines)
 
+    def test_a_models_worth_is_kept_apart_for_each_opus_beside_it(self):
+        gemini, questions, records = "openrouter/google/gemini-4-argon", [], []
+        for qid, opus in enumerate(("anthropic/claude-opus-5-5", "anthropic/claude-opus-5-6", "anthropic/claude-opus-5-6"), 1):
+            q, r = pair(qid)
+            r["models"], r["without"] = [opus, opus, gemini], {opus: r["without"]["A"], gemini: r["without"]["A"]}
+            questions.append(q)
+            records.append(r)
+        text = "\n".join(scoring.report(questions, records))
+        self.assertIn(f"| control | all | {gemini}, beside anthropic/claude-opus-5-5 | 1 |", text)
+        self.assertIn(f"| control | all | {gemini}, beside anthropic/claude-opus-5-6 | 2 |", text)
+        self.assertIn("| control | all | anthropic/claude-opus-5-6 | 2 |", text)
+
     def test_no_guessing_which_submission_was_scored(self):
         q, r = pair()
         for edit in [
