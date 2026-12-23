@@ -40,7 +40,7 @@ from the dated list in `setups.py`. From s6 on, each forecast's summary names it
 | s5 | 2026-11-09 00:10 | Empty web research waits once for the next run ([#20](https://github.com/robcam55/metaculus-bot/pull/20)) |
 | s6 | 2026-12-13 04:13 | Outcome checks, validated answers and the split research trial ([#33](https://github.com/robcam55/metaculus-bot/pull/33)) |
 | s7 | 2026-12-17 16:19 | Number curves with smooth tails, live pages up to 25,000 tokens in research, repeated equal answers accepted ([#35](https://github.com/robcam55/metaculus-bot/pull/35)) |
-| s8 | not merged yet | Claude Opus 5.6 in place of Opus 5.5 for the panel's Opus forecasts (README, the Opus 5.6 entry) |
+| s8 | not merged yet | Claude Opus 5.6 in place of Opus 5.5 for the panel's Opus forecasts, and every prompt says when the question opened (README, the Opus 5.6 entry) |
 
 ## Rules for every change
 
@@ -186,9 +186,11 @@ rules say what to tell him.
   before any of them resolved (`forward/PROTOCOL.md` in the December audit's folder on Rob's
   PC). Recommend against the blend only if the even average scores clearly worse than what the
   bot posted (rule 3). About 60 are due to resolve by 12-26, so the reading on 12-27 is partial,
-  and the final one comes after 2027-01-08. Those agents could load web data straight into their code, and
-  did on 61 of the 72. This forecaster's code can open pages only with `:both`, and then only
-  through the page tool, so it may do less well than that score.
+  and the final one comes after 2027-01-08. The audit's agents could load web data straight into
+  their code, and did on 61 of the 72. This forecaster's code can open pages only with `:both`,
+  and then only through the page tool, so it may do less well than that score. The bot's panel
+  was on Opus 5.5 then. So on the 69 questions that are also in rule K's forward test, read a
+  second figure beside it: the even average with the Opus 5.6 panel, minus that panel alone.
 - The trial's answers are saved in the same folder, under `trial/`. Where its questions are also
   in the sealed test, the two can be put side by side to see whether this forecaster answers like
   those agents. Its own score proves nothing: it ran after the questions had closed, so it could
@@ -209,25 +211,31 @@ rules say what to tell him.
 hasn't ratified it. A replay of 152 past questions put two Opus 5.6 forecasts 4.5 points a
 question above two of Opus 5.5 (standard error 1.4), and the panel 2.5 higher (0.7). Claude
 expects about 1.5 live (README, the Opus 5.6 entry). The by-setup row can't confirm a gain of
-that size, which would take several hundred questions, so it doesn't decide this. A test sealed
-before the outcomes checks the gain, and the rest watches what can go wrong.
+that size, which would take thousands of questions, more than a season has, so it doesn't decide
+this. A test sealed before the outcomes checks the gain, and the rest watches what can go wrong.
 - The forward test. On 2026-12-23 two Opus 5.6 forecasts were written and sealed for 91 questions
   that had closed and not resolved, each from the research report the live run used
   (`opus56/forward56/` in the December audit's folder on Rob's PC). Score them against the live
   run's first two Opus 5.5 forecasts on 12-27 (partial) and 2027-01-10 (final). Recommend going
   back to Opus 5.5 only if Opus 5.6 is clearly worse (rule 3). The standard error should be about
   1.8 on all 91, so the test can show a gain of 4 points but not one of 2.
-- Lost forecasts. Normal is none: under s6 3 of 216 were lost, all to a fault that s7 fixed. A
+- Lost forecasts. Normal is none: under s7 0 of 75 were lost. Under s6 it was 5 of 219, all to a
+  fault that s7 fixed, and two of them on one question, which then waited for the next run. A
   question that loses two or more of its three Opus forecasts, to refusals, cutoffs or answers
   that can't be read, gets traced when it's found (rule 6). If that happens on two of the first 60
   questions, recommend Opus 5.5 until the cause is fixed.
+- Refusals. Opus 5.5 answers in place of a refusal, so none is lost, and the "Model:" line still
+  says Opus 5.6. Count the forecasts whose first line says that Opus 5.6 refused, and leave their
+  questions out of any comparison of the two versions. If it refuses on more than 6 of the first
+  60 questions, tell Rob on which subjects.
 - Cost: the three Opus forecasts' dollars a question, from the Spend lines ($0.195 over 25
   questions under s7). If the first 30 questions average over half as much again, tell Rob, with
   the monthly figure. The panel's total won't do: GPT and Gemini were silent under s7, and cost
   about $0.15 a question when they answer.
 - Rows that change meaning. The scorecard prints rule D's table once for each version of Opus, so
   the pairs start again at s8. The rows "from s4 on" and "from s2 on" in rules A to C take s8 in,
-  and rule I's counts run on through it, because s8 changes neither the curves nor the research.
+  and rule I's counts run on through it: s8 changes neither the curves nor how research runs,
+  though the research prompt gives the opening date too.
 
 ## Recording verdicts
 

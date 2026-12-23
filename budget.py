@@ -38,6 +38,13 @@ ANTHROPIC_IDS = {
     SONNET: "anthropic/claude-sonnet-5-5",
     HAIKU: "anthropic/claude-haiku-5-5",
 }
+# Opus 5.6's safeguards stop some prompts that Opus 5.5 answers (some biology and AI-research
+# questions), and asking it again usually ends the same way (Anthropic's page on refusals).
+# So a forecast it refuses goes to the older model (forecast_validation.invoke)
+REFUSED_THEN = {
+    ANTHROPIC_IDS[OPUS]: "anthropic/claude-opus-5-5",
+    OPUS: "openrouter/anthropic/claude-opus-5.5",
+}
 
 
 @dataclass(frozen=True)
