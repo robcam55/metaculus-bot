@@ -3868,6 +3868,7 @@ def timed_question(kind: str = "binary", closes_in: timedelta | None = timedelta
         resolution_criteria="Resolves Yes if it happens.",
         fine_print="",
         background_info="The resolution source is the agency's monthly bulletin.",
+        open_time=datetime(2026, 10, 3, 23, 0, tzinfo=timezone.utc),
         close_time=NOW + closes_in if closes_in is not None else None,
         scheduled_resolution_time=datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc),
     )
@@ -3889,12 +3890,12 @@ def timed_question(kind: str = "binary", closes_in: timedelta | None = timedelta
 
 
 def check_prompts() -> None:
-    """Today's date and the question's close and resolution times reach the researcher
-    and every forecast prompt; the researcher also gets the question's background."""
+    """Today's date and the question's opening, close and resolution times reach the
+    researcher and every forecast prompt; the researcher also gets the question's background."""
     q = timed_question()
     now = datetime(2026, 10, 4, 13, 5, tzinfo=timezone.utc)
     line = main.timeline(q, now)
-    assert line.startswith("Today is 2026-10-04 (13:05 UTC)."), line
+    assert line.startswith("Today is 2026-10-04 (13:05 UTC). This question opened 2026-10-03 23:00 UTC."), line
     assert f"closes {(NOW + timedelta(hours=2)).strftime('%Y-%m-%d %H:%M')} UTC." in line, line
     assert line.endswith("It is scheduled to resolve 2026-12-31 23:59 UTC."), line
     bare = BinaryQuestion(question_text="Q?")
@@ -3910,6 +3911,7 @@ def check_prompts() -> None:
     research_prompt = bot._research_prompt(q)
     for expected in (
         f"Today is {today}",
+        "This question opened 2026-10-03 23:00 UTC.",
         "scheduled to resolve 2026-12-31 23:59 UTC",
         "The resolution source is the agency's monthly bulletin.",
         "Resolves Yes if it happens.",
@@ -3945,6 +3947,7 @@ def check_prompts() -> None:
     assert sorted(prompts) == ["binary", "date", "mc", "numeric"], prompts
     for kind, prompt in prompts.items():
         assert f"Today is {today}" in prompt, (kind, prompt)
+        assert "This question opened 2026-10-03 23:00 UTC." in prompt, (kind, prompt)
         assert "scheduled to resolve 2026-12-31 23:59 UTC" in prompt, (kind, prompt)
         assert "Forecasting on this question closes" in prompt, (kind, prompt)
     # yes/no: restate the criteria, trajectory, soft clock, price thresholds, markets, and a
